@@ -55,6 +55,7 @@ export function gamesRouter({ gameStore, scoreStore }) {
     const game = findGame(req);
     const { row, col } = validateCell(req.body, game);
     reveal(game, row, col);
+    gameStore.save(game);
 
     // The server times the game, so a score can't be faked from the browser.
     let newScore = null;
@@ -73,6 +74,7 @@ export function gamesRouter({ gameStore, scoreStore }) {
     const game = findGame(req);
     const { row, col } = validateCell(req.body, game);
     toggleFlag(game, row, col);
+    gameStore.save(game);
     res.json(toGameResponse(game));
   });
 
@@ -87,6 +89,7 @@ export function gamesRouter({ gameStore, scoreStore }) {
         throw new HttpError(429, `Hint limit reached (${HINTS_PER_GAME} per game).`);
       }
       game.hintsUsed++;
+      gameStore.save(game);
     }
     res.json({ hint, hintsUsed: game.hintsUsed, hintsRemaining: HINTS_PER_GAME - game.hintsUsed });
   });

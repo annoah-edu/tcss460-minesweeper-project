@@ -1,23 +1,52 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
 
-// In-progress games live in memory for Phase II. They are lost when the server
-// restarts; Phase III moves saved games into the database.
-export function createGameStore({ maxAgeMs = 24 * 60 * 60 * 1000 } = {}) {
+const DATA_DIR = fileURLToPath(new URL('../data/', import.meta.url));
+
+// In-progress games live in a database. This provides methods to add, get, and save games. Games older than maxAgeMs (24 hours) are automatically pruned from the database.
+export function createGameStore({ dbPath = process.env.DB_FILE || path.join(DATA_DIR, "minesweeper.db"), maxAgeMs = 24 * 60 * 60 * 1000 } = {}) {
+  if (dbPath !== ":memory:") fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const db = new Database(dbPath);
   const games = new Map();
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS games (
+      game_id     TEXT PRIMARY KEY,
+      created_at  INTEGER NOT NULL,
+      state       TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_games_created_at ON games (created_at);
+  `);
+
+  // Database statements for easier use.
+  const insert = db.prepare('INSERT INTO games (game_id, created_at, state) VALUES (?, ?, ?)');
+  const update = db.prepare('UPDATE games SET state = ? WHERE game_id = ?');
+  const select = db.prepare('SELECT state FROM games WHERE game_id = ?');
+  const prune = db.prepare('DELETE FROM games WHERE created_at < ?');
 
   return {
     add(game, now = Date.now()) {
-      for (const [id, existing] of games) {
-        if (now - existing.createdAt > maxAgeMs) games.delete(id);
-      }
+      prune.run(now - maxAgeMs);
       game.id = randomUUID();
       game.createdAt = now;
-      games.set(game.id, game);
+      insert.run(game.id, now, JSON.stringify(game));
       return game.id;
     },
 
     get(id) {
-      return games.get(id) ?? null;
+      const row = select.get(id);
+      return row ? JSON.parse(row.state) : null;
+    },
+
+    save(game) {
+      update.run(JSON.stringify(game), game.id);
+    },
+
+    close() {
+      db.close();
     },
   };
 }
