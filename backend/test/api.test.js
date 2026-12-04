@@ -4,7 +4,7 @@ import { createApp } from '../app.js';
 import { createGameStore } from '../lib/gameStore.js';
 import { createScoreStore } from '../lib/scoreStore.js';
 
-const gameStore = createGameStore();
+const gameStore = createGameStore({ dbPath: ':memory:' });
 const scoreStore = createScoreStore(':memory:');
 let server;
 let baseUrl;
@@ -18,6 +18,7 @@ before(async () => {
 after(() => {
   server.close();
   scoreStore.close();
+  gameStore.close();
 });
 
 async function api(method, route, body) {
