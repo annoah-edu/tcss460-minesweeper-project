@@ -25,6 +25,13 @@ export default function HintPanel({ game, hint, onGetHint, busy }) {
           <>
             <strong>{TITLES[hint.type]}</strong>
             <p>{hint.explanation}</p>
+            {hint.type === 'safe' && (
+              <span className={`hint-source hint-source--${hint.explanationSource}`}>
+                {hint.explanationSource === 'ai'
+                  ? '✨ Explained by AI, checked against the solver'
+                  : 'Standard explanation'}
+              </span>
+            )}
           </>
         ) : (
           <p className="muted">

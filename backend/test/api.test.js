@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../app.js';
 import { createGameStore } from '../lib/gameStore.js';
 import { createScoreStore } from '../lib/scoreStore.js';
+import { createHintExplainer } from '../lib/hintExplainer.js';
 
 const gameStore = createGameStore();
 const scoreStore = createScoreStore(':memory:');
@@ -10,7 +11,9 @@ let server;
 let baseUrl;
 
 before(async () => {
-  server = createApp({ gameStore, scoreStore }).listen(0);
+  // client: null keeps these tests offline: hints always use the template.
+  const hintExplainer = createHintExplainer({ client: null });
+  server = createApp({ gameStore, scoreStore, hintExplainer }).listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   baseUrl = `http://localhost:${server.address().port}/api`;
 });
@@ -118,6 +121,7 @@ test('POST /games/:id/hint gives a safe cell and enforces the per-game limit', a
     assert.equal(res.body.hintsUsed, used);
     const { hint } = res.body;
     assert.ok(['safe', 'none'].includes(hint.type));
+    assert.equal(hint.explanationSource, 'template', 'no LLM client in tests');
     if (hint.type === 'safe') assert.equal(game.isMine[hint.row * game.cols + hint.col], false);
   }
   res = await api('POST', `/games/${start.gameId}/hint`);

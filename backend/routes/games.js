@@ -28,7 +28,7 @@ export function toGameResponse(game) {
   };
 }
 
-export function gamesRouter({ gameStore, scoreStore }) {
+export function gamesRouter({ gameStore, scoreStore, hintExplainer }) {
   const router = Router();
 
   function findGame(req) {
@@ -76,19 +76,25 @@ export function gamesRouter({ gameStore, scoreStore }) {
     res.json(toGameResponse(game));
   });
 
-  // The rule-based solver picks the hint and proves it; the explanation is a
-  // template for now and will be reworded by the LLM in Phase III.
-  router.post('/:gameId/hint', (req, res) => {
-    const game = findGame(req);
-    assertPlayable(game);
-    const hint = getHint(game);
-    if (hint.type !== 'first-move') {
-      if (game.hintsUsed >= HINTS_PER_GAME) {
-        throw new HttpError(429, `Hint limit reached (${HINTS_PER_GAME} per game).`);
+  // The rule-based solver picks the hint and proves it. The LLM only rewords
+  // the explanation, and the template is used if it fails (see hintExplainer.js).
+  router.post('/:gameId/hint', async (req, res, next) => {
+    try {
+      const game = findGame(req);
+      assertPlayable(game);
+      const hint = getHint(game);
+      if (hint.type !== 'first-move') {
+        if (game.hintsUsed >= HINTS_PER_GAME) {
+          throw new HttpError(429, `Hint limit reached (${HINTS_PER_GAME} per game).`);
+        }
+        // Counted before the LLM call so parallel requests can't pass the limit.
+        game.hintsUsed++;
       }
-      game.hintsUsed++;
+      const explained = await hintExplainer(hint);
+      res.json({ hint: explained, hintsUsed: game.hintsUsed, hintsRemaining: HINTS_PER_GAME - game.hintsUsed });
+    } catch (err) {
+      next(err); // Express 4 does not catch errors from async handlers by itself.
     }
-    res.json({ hint, hintsUsed: game.hintsUsed, hintsRemaining: HINTS_PER_GAME - game.hintsUsed });
   });
 
   return router;

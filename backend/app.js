@@ -4,6 +4,7 @@ import { DIFFICULTIES, GameOverError } from './lib/board.js';
 import { HttpError } from './lib/httpError.js';
 import { createGameStore } from './lib/gameStore.js';
 import { createScoreStore } from './lib/scoreStore.js';
+import { createHintExplainer } from './lib/hintExplainer.js';
 import { gamesRouter } from './routes/games.js';
 import { leaderboardRouter } from './routes/leaderboard.js';
 
@@ -29,7 +30,11 @@ function errorHandler(err, req, res, next) {
   res.status(status).json({ error: { status, message } });
 }
 
-export function createApp({ gameStore = createGameStore(), scoreStore = createScoreStore() } = {}) {
+export function createApp({
+  gameStore = createGameStore(),
+  scoreStore = createScoreStore(),
+  hintExplainer = createHintExplainer(),
+} = {}) {
   const app = express();
 
   app.use(cors({ origin: process.env.CORS_ORIGIN || 'http://localhost:5173' }));
@@ -44,7 +49,7 @@ export function createApp({ gameStore = createGameStore(), scoreStore = createSc
     res.json({ difficulties });
   });
 
-  app.use('/api/games', gamesRouter({ gameStore, scoreStore }));
+  app.use('/api/games', gamesRouter({ gameStore, scoreStore, hintExplainer }));
   app.use('/api/leaderboard', leaderboardRouter({ scoreStore }));
 
   app.use('/api', (req, res, next) => {
