@@ -55,6 +55,7 @@ export function gamesRouter({ gameStore, scoreStore, hintExplainer }) {
     const game = findGame(req);
     const { row, col } = validateCell(req.body, game);
     reveal(game, row, col);
+    gameStore.save(game);
 
     // The server times the game, so a score can't be faked from the browser.
     let newScore = null;
@@ -73,6 +74,7 @@ export function gamesRouter({ gameStore, scoreStore, hintExplainer }) {
     const game = findGame(req);
     const { row, col } = validateCell(req.body, game);
     toggleFlag(game, row, col);
+    gameStore.save(game);
     res.json(toGameResponse(game));
   });
 
@@ -89,6 +91,7 @@ export function gamesRouter({ gameStore, scoreStore, hintExplainer }) {
         }
         // Counted before the LLM call so parallel requests can't pass the limit.
         game.hintsUsed++;
+        gameStore.save(game);
       }
       const explained = await hintExplainer(hint);
       res.json({ hint: explained, hintsUsed: game.hintsUsed, hintsRemaining: HINTS_PER_GAME - game.hintsUsed });
