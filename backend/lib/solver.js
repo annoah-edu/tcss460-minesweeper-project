@@ -139,16 +139,25 @@ export function getHint(game) {
     };
   }
 
-  const { reason } = result;
+  const { reason, mines } = result;
   const basedOn = reason.rule === 'satisfied' ? [reason.number] : [reason.inner, reason.outer];
+  const toNumber = (n) => ({ ...toCell(game, n.index), value: n.value });
+  const knownMines = reason.knownMines ?? [];
   return {
     type: 'safe',
     ...toCell(game, result.index),
     explanation: explain(game, result),
     proof: {
       rule: reason.rule,
-      numbers: basedOn.map((n) => ({ ...toCell(game, n.index), value: n.value })),
-      knownMines: (reason.knownMines ?? []).map((m) => toCell(game, m)),
+      numbers: basedOn.map(toNumber),
+      knownMines: knownMines.map((m) => toCell(game, m)),
+      // The numbers that prove each known mine (the cells describeMine names),
+      // so the LLM check knows every cell the explanation mentions.
+      mineSteps: knownMines.map((m) => {
+        const why = mines.get(m);
+        const from = why.rule === 'all-mines' ? [why.number] : [why.inner, why.outer];
+        return { mine: toCell(game, m), numbers: from.map(toNumber) };
+      }),
     },
   };
 }
