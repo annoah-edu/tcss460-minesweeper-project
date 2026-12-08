@@ -1,0 +1,48 @@
+import { useState } from 'react';
+import { getReview } from '../api.js';
+import './GameReview.css';
+
+// Friendly names for the tools the AI called (see backend/lib/gameReview.js).
+const TOOL_NAMES = { get_game_state: 'your board', get_hint_proof: "the solver's proof" };
+
+// Shown under the board once a game ends. Remount it with key={gameId} so a
+// new game starts with a fresh button.
+export default function GameReview({ gameId }) {
+  const [review, setReview] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  async function handleReview() {
+    setLoading(true);
+    setError('');
+    try {
+      setReview(await getReview(gameId));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const checked = review?.toolsUsed.map((name) => TOOL_NAMES[name] ?? name).join(' and ');
+
+  return (
+    <section className="game-review" aria-label="Game review" aria-live="polite">
+      {!review && (
+        <button type="button" className="primary" onClick={handleReview} disabled={loading}>
+          {loading ? 'Reviewing your game…' : '🧠 Review my game'}
+        </button>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      {review && (
+        <>
+          <h3>Game review</h3>
+          <p>{review.review}</p>
+          <span className={`review-source review-source--${review.source}`}>
+            {review.source === 'ai' ? `✨ Written by AI after checking ${checked}` : 'Standard review'}
+          </span>
+        </>
+      )}
+    </section>
+  );
+}

@@ -5,6 +5,7 @@ import NewGameForm from './components/NewGameForm.jsx';
 import StatusBar from './components/StatusBar.jsx';
 import GameBoard from './components/GameBoard.jsx';
 import HintPanel from './components/HintPanel.jsx';
+import GameReview from './components/GameReview.jsx';
 import Leaderboard from './components/Leaderboard.jsx';
 
 export default function App() {
@@ -90,6 +91,9 @@ export default function App() {
                   onFlag={handleFlag}
                 />
                 <p className="muted board-help">Click to reveal, right-click (or flag mode) to flag.</p>
+                {(game.status === 'won' || game.status === 'lost') && (
+                  <GameReview key={game.gameId} gameId={game.gameId} />
+                )}
               </>
             ) : (
               <p className="empty">Pick a difficulty and press <strong>New Game</strong> to start.</p>

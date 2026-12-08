@@ -46,6 +46,10 @@ export function getHint(gameId) {
   return request(`/games/${gameId}/hint`, { method: 'POST' });
 }
 
+export function getReview(gameId) {
+  return request(`/games/${gameId}/review`, { method: 'POST' });
+}
+
 export function getLeaderboard(difficulty, limit = 10) {
   return request(`/leaderboard?difficulty=${encodeURIComponent(difficulty)}&limit=${limit}`);
 }

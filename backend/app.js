@@ -5,8 +5,10 @@ import { HttpError } from './lib/httpError.js';
 import { createGameStore } from './lib/gameStore.js';
 import { createScoreStore } from './lib/scoreStore.js';
 import { createHintExplainer } from './lib/hintExplainer.js';
+import { createGameReviewer } from './lib/gameReview.js';
 import { gamesRouter } from './routes/games.js';
 import { leaderboardRouter } from './routes/leaderboard.js';
+import { reviewRouter } from './routes/review.js';
 
 // Every error leaves the API as { error: { status, message } }.
 function errorHandler(err, req, res, next) {
@@ -34,6 +36,7 @@ export function createApp({
   gameStore = createGameStore(),
   scoreStore = createScoreStore(),
   hintExplainer = createHintExplainer(),
+  gameReviewer = createGameReviewer(),
 } = {}) {
   const app = express();
 
@@ -50,6 +53,7 @@ export function createApp({
   });
 
   app.use('/api/games', gamesRouter({ gameStore, scoreStore, hintExplainer }));
+  app.use('/api/games', reviewRouter({ gameStore, gameReviewer }));
   app.use('/api/leaderboard', leaderboardRouter({ scoreStore }));
 
   app.use('/api', (req, res, next) => {
