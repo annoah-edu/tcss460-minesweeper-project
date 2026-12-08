@@ -4,13 +4,15 @@ import Anthropic from '@anthropic-ai/sdk';
 //
 // The solver still decides every hint. The LLM only sees the proof (the
 // numbers it used and the mines it deduced), never the hidden mine layout, so
-// it cannot leak mines. Its reply is checked before it is used: it must name
-// the hinted cell and no cell outside the proof. If the reply fails that check,
-// the call fails or times out, or no API key is set, the template explanation
-// from the solver is used instead, so a hint is never wrong.
+// it cannot leak mines. Its reply is checked before it is used (see
+// isValidExplanation). If the reply fails that check, the call fails or times
+// out, or no API key is set, the template explanation from the solver is used
+// instead, so a hint is never wrong.
 
 const DEFAULT_MODEL = 'claude-haiku-5-5';
-const TIMEOUT_MS = 6000;
+const TIMEOUT_MS = 8000;
+// Haiku thinks before it answers and that counts toward max_tokens, so leave room.
+const MAX_TOKENS = 4096;
 const MAX_LENGTH = 600;
 
 const SYSTEM_PROMPT = `You are a friendly Minesweeper coach inside a game called MineMentor.
@@ -31,25 +33,77 @@ function buildPrompt(hint) {
     `Safe cell: ${cellLabel(hint)}`,
     `Rule used: ${proof.rule}`,
     `Numbers used: ${proof.numbers.map((n) => `the ${n.value} at ${cellLabel(n)}`).join('; ')}`,
-    `Mines deduced: ${proof.knownMines.length ? proof.knownMines.map(cellLabel).join('; ') : 'none'}`,
+    `Mines deduced: ${
+      mineSteps(hint).length
+        ? mineSteps(hint)
+          .map((s) => `${cellLabel(s.mine)} (from ${s.numbers.map((n) => `the ${n.value} at ${cellLabel(n)}`).join(' and ')})`)
+          .join('; ')
+        : 'none'
+    }`,
     '',
     `Solver's explanation: ${hint.explanation}`,
   ];
   return lines.join('\n');
 }
 
-// Accepts the reply only if it names the hinted cell and every
-// "row R, column C" it mentions is part of the proof.
+const mineSteps = (hint) => hint.proof.mineSteps ?? [];
+
+// "row 3, column 4", "row 3 column 4", "row 3,column 4", "row 3 / col 4",
+// and the reversed "column 4, row 3". Groups: (row, col) or (col, row).
+const CELL_PATTERN =
+  /\brow\s*(\d+)\s*[,;/]?\s*(?:and\s+)?col(?:umn)?\s*(\d+)|\bcol(?:umn)?\s*(\d+)\s*[,;/]?\s*(?:and\s+)?row\s*(\d+)/gi;
+// Anything that still looks like a cell after the known forms are taken out.
+const LEFTOVER_CELL = /\b(?:rows?|col(?:umn)?s?)\b\s*#?\s*\d|\(\s*\d+\s*,\s*\d+\s*\)|\u0000\d+\u0000\s*(?:and|or|&|,)\s*\d/i;
+// Splits a sentence into parts so each claim is checked on its own.
+const CLAUSE_SPLIT = /[.;:!?,]|\b(?:and|but|so|because|since|while|then|or|which|whereas)\b/i;
+const SAYS_SAFE = /\b(?:safe|click|open|reveal|clear|empty)/i;
+const NEGATION = /\b(?:not|no|never|none|cannot)\b|n't\b/i;
+const SAYS_MINE = /\bmines?\b/i;
+
+// Accepts the reply only if:
+//  - every cell it mentions is in the proof, written in a form we can read,
+//  - it names the hinted cell and never calls it a mine, and
+//  - every part of a sentence that names a deduced mine says it is a mine
+//    (and does not call it safe or say it is not a mine). This also catches
+//    "X is safe, and so is <mine>", where "safe" is in another part.
+// Replies that fail are replaced by the template, so being strict is safe.
 export function isValidExplanation(text, hint) {
   if (typeof text !== 'string') return false;
   const trimmed = text.trim();
-  if (!trimmed || trimmed.length > MAX_LENGTH) return false;
+  // Long proofs need long explanations, so allow a bit more than the template.
+  const maxLength = Math.max(MAX_LENGTH, (hint.explanation?.length ?? 0) + 200);
+  if (!trimmed || trimmed.length > maxLength || trimmed.includes('\u0000')) return false;
 
-  const allowed = new Set([hint, ...hint.proof.numbers, ...hint.proof.knownMines].map(cellLabel));
-  const mentioned = [...trimmed.matchAll(/row\s+(\d+),?\s+column\s+(\d+)/gi)]
-    .map((m) => `row ${Number(m[1])}, column ${Number(m[2])}`);
+  const target = cellLabel(hint);
+  const mineLabels = new Set(hint.proof.knownMines.map(cellLabel));
+  const allowed = new Set([
+    target,
+    ...hint.proof.numbers.map(cellLabel),
+    ...mineLabels,
+    ...mineSteps(hint).flatMap((s) => s.numbers.map(cellLabel)),
+  ]);
 
-  return mentioned.includes(cellLabel(hint)) && mentioned.every((label) => allowed.has(label));
+  // Swap each cell mention for a placeholder so commas inside "row R, column C"
+  // don't split clauses, and remember which cell each placeholder stands for.
+  const mentioned = [];
+  const masked = trimmed.replace(CELL_PATTERN, (_m, r1, c1, c2, r2) => {
+    const label = `row ${Number(r1 ?? r2)}, column ${Number(c1 ?? c2)}`;
+    mentioned.push(label);
+    return `\u0000${mentioned.length - 1}\u0000`;
+  });
+
+  if (LEFTOVER_CELL.test(masked)) return false;
+  if (!mentioned.includes(target) || !mentioned.every((label) => allowed.has(label))) return false;
+
+  for (const clause of masked.split(CLAUSE_SPLIT)) {
+    const labels = [...clause.matchAll(/\u0000(\d+)\u0000/g)].map((m) => mentioned[Number(m[1])]);
+    const words = clause.replace(/\u0000\d+\u0000/g, ' ');
+    if (labels.some((label) => mineLabels.has(label))) {
+      if (!SAYS_MINE.test(words) || SAYS_SAFE.test(words) || NEGATION.test(words)) return false;
+    }
+    if (labels.includes(target) && SAYS_MINE.test(words) && !NEGATION.test(words)) return false;
+  }
+  return true;
 }
 
 function clientFromEnv() {
@@ -72,7 +126,7 @@ export function createHintExplainer({
     try {
       const response = await client.messages.create({
         model,
-        max_tokens: 1024,
+        max_tokens: MAX_TOKENS,
         output_config: { effort: 'low' },
         system: SYSTEM_PROMPT,
         messages: [{ role: 'user', content: buildPrompt(hint) }],

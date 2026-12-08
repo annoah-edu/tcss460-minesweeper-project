@@ -119,15 +119,17 @@ cd backend
 npm test
 ```
 
-There are 25 tests:
+There are 31 tests:
 
 - **Solver:** plays 300 random games by following hints and checks that no hint ever points at a mine. Also checks
   the proof contents and the "no guaranteed safe move" case.
 - **Game rules:** safe first click, flood fill, win/loss, flags, and mines staying hidden during play.
 - **API:** status codes, validation, a full game won through the API, the hint limit, and the leaderboard.
-- **AI hint explainer:** uses a fake LLM client (no network, no API key), and checks that a good reply is used,
-  that the prompt never contains hidden mines, and that a wrong cell, an extra cell, an API error or a cut-off
-  reply all fall back to the template.
+- **AI hint explainer:** uses a fake LLM client (no network, no API key). Checks that a faithful rewording is
+  used and that the solver's own explanation passes the safety check in 300 random games, that the prompt
+  never contains hidden mines, and that replies which name a wrong or extra cell (in any common format), call a
+  deduced mine safe, or call the hinted cell a mine, as well as API errors and cut-off replies, all fall back
+  to the template.
 
 ### Calling the API directly
 
@@ -171,11 +173,13 @@ Planned Phase III endpoints (sign up, log in, my stats, game history, post-game 
 
 The solver picks every hint; the LLM only rewords the explanation. `backend/lib/hintExplainer.js`:
 
-1. Sends Claude **only the proof**: the safe cell, the numbers used, the mines the solver deduced and the
-   template explanation. The hidden mine layout is never sent, so the LLM can't leak mines.
-2. **Checks the reply** before using it. It must name the hinted cell, and every "row R, column C" it
-   mentions must be part of the proof.
-3. **Falls back to the template** if the check fails, the call errors or takes more than 6 seconds, the reply
+1. Sends Claude **only the proof**: the safe cell, the numbers used, the mines the solver deduced (and which
+   numbers proved them) and the template explanation. The hidden mine layout is never sent, so the LLM can't
+   leak mines.
+2. **Checks the reply** before using it. Every cell it mentions must be part of the proof, it must name the
+   hinted cell and never call it a mine, and any part of a sentence that names a deduced mine must say it is a
+   mine (never "safe"). Cells written in a form the check can't read make the reply fail.
+3. **Falls back to the template** if the check fails, the call errors or takes more than 8 seconds, the reply
    is cut off, or no `ANTHROPIC_API_KEY` is set. The game works the same without a key.
 
 Only Express calls the API, so the key never reaches the browser. The 3-hints-per-game limit caps the cost,
@@ -183,6 +187,7 @@ and the hint is counted before the LLM call, so parallel requests can't get arou
 
 ## Data storage
 
-- Games in progress are kept **in memory** and are lost when the server restarts.
+- Games in progress are saved to SQLite (`backend/data/minesweeper.db`, or `DB_FILE`), so they survive a
+  server restart. Games older than 24 hours are removed.
 - Scores are saved to `backend/data/scores.db`. It is created from `sample_scores.json` on first run
   and ignored by git. Delete it to reset the leaderboard.
