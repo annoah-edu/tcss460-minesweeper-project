@@ -4,28 +4,63 @@ import Anthropic from '@anthropic-ai/sdk';
 //
 // The solver still decides every hint. The LLM only sees the proof (the
 // numbers it used and the mines it deduced), never the hidden mine layout, so
-// it cannot leak mines. Its reply is checked before it is used (see
-// isValidExplanation). If the reply fails that check, the call fails or times
-// out, or no API key is set, the template explanation from the solver is used
-// instead, so a hint is never wrong.
+// it cannot leak mines. It answers in structured JSON:
+//   { explanation: one sentence, steps: the reasoning in order, tip: a pattern to remember }
+// Every field is checked before it is used (see validateStructured). If the
+// reply fails that check, the call fails or times out, or no API key is set,
+// the template explanation from the solver is used instead, so a hint is never wrong.
+//
+// AI_MODE picks where the structured explanation comes from:
+//   live (default) - Claude, when ANTHROPIC_API_KEY is set; otherwise the template
+//   mock           - built from the proof on the server, no API call (for demos and grading)
+//   off            - always the template
 
 const DEFAULT_MODEL = 'claude-haiku-5-5';
 const TIMEOUT_MS = 8000;
 // Haiku thinks before it answers and that counts toward max_tokens, so leave room.
 const MAX_TOKENS = 4096;
 const MAX_LENGTH = 600;
+// Long proofs list one step per deduced mine, so allow plenty.
+const MAX_STEPS = 12;
+const MAX_FIELD_LENGTH = { explanation: 300, step: 300, tip: 250 };
+export const AI_MODES = ['live', 'mock', 'off'];
 
 const SYSTEM_PROMPT = `You are a friendly Minesweeper coach inside a game called MineMentor.
-A rule-based solver has already proved that one hidden cell is safe. Rewrite its explanation so a beginner can follow it and learn the pattern.
+A rule-based solver has already proved that one hidden cell is safe. Explain its proof so a beginner can follow it and learn the pattern.
+
+Fill in the JSON fields:
+- explanation: one short sentence that names the safe cell and says it is safe.
+- steps: the solver's reasoning as 2 to 6 short sentences, in order. Keep every fact from the solver's explanation.
+- tip: one sentence with the general pattern to look for next time. Do not mention any cell in the tip.
 
 Rules:
-- Name the safe cell exactly as "row R, column C" using the numbers given.
+- Name cells exactly as "row R, column C" using the numbers given.
 - Only mention cells that appear in the proof. Do not guess about any other cell.
-- Do not change the logic or add new claims. Keep every fact from the solver's explanation.
-- Two to four short sentences, plain text, no lists or markdown, under 500 characters.
-- Speak to the player as "you".`;
+- When you mention a deduced mine, say that it is a mine.
+- Do not change the logic or add new claims.
+- Plain text in every field, no markdown. Speak to the player as "you".`;
+
+// Structured output: the API guarantees the reply matches this schema.
+const OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    explanation: { type: 'string' },
+    steps: { type: 'array', items: { type: 'string' } },
+    tip: { type: 'string' },
+  },
+  required: ['explanation', 'steps', 'tip'],
+  additionalProperties: false,
+};
+
+const TIPS = {
+  satisfied: 'When a number already touches as many mines as it shows, every other hidden cell around it is safe.',
+  subset: "Compare two numbers that share hidden cells: if one number's hidden cells all touch the other and both " +
+    'still need the same number of mines, the extra cells around the bigger group are safe.',
+};
 
 const cellLabel = ({ row, col }) => `row ${row + 1}, column ${col + 1}`;
+const mineSteps = (hint) => hint.proof.mineSteps ?? [];
+const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
 
 function buildPrompt(hint) {
   const { proof } = hint;
@@ -46,7 +81,14 @@ function buildPrompt(hint) {
   return lines.join('\n');
 }
 
-const mineSteps = (hint) => hint.proof.mineSteps ?? [];
+// AI_MODE=mock: the same structured shape, built from the proof without an API call.
+export function mockStructured(hint) {
+  return {
+    explanation: `${capitalize(cellLabel(hint))} is safe to reveal.`,
+    steps: hint.explanation.split(/(?<=\.)\s+/).filter(Boolean),
+    tip: TIPS[hint.proof.rule] ?? TIPS.satisfied,
+  };
+}
 
 // "row 3, column 4", "row 3 column 4", "row 3,column 4", "row 3 / col 4",
 // and the reversed "column 4, row 3". Groups: (row, col) or (col, row).
@@ -60,19 +102,21 @@ const SAYS_SAFE = /\b(?:safe|click|open|reveal|clear|empty)/i;
 const NEGATION = /\b(?:not|no|never|none|cannot)\b|n't\b/i;
 const SAYS_MINE = /\bmines?\b/i;
 
-// Accepts the reply only if:
+const mentionsAnyCell = (text) => new RegExp(CELL_PATTERN.source, 'i').test(text) || LEFTOVER_CELL.test(text);
+
+// Accepts the text only if:
 //  - every cell it mentions is in the proof, written in a form we can read,
 //  - it names the hinted cell and never calls it a mine, and
 //  - every part of a sentence that names a deduced mine says it is a mine
 //    (and does not call it safe or say it is not a mine). This also catches
 //    "X is safe, and so is <mine>", where "safe" is in another part.
 // Replies that fail are replaced by the template, so being strict is safe.
-export function isValidExplanation(text, hint) {
+export function isValidExplanation(text, hint, { maxLength } = {}) {
   if (typeof text !== 'string') return false;
   const trimmed = text.trim();
   // Long proofs need long explanations, so allow a bit more than the template.
-  const maxLength = Math.max(MAX_LENGTH, (hint.explanation?.length ?? 0) + 200);
-  if (!trimmed || trimmed.length > maxLength || trimmed.includes('\u0000')) return false;
+  const limit = maxLength ?? Math.max(MAX_LENGTH, (hint.explanation?.length ?? 0) + 200);
+  if (!trimmed || trimmed.length > limit || trimmed.includes('\u0000')) return false;
 
   const target = cellLabel(hint);
   const mineLabels = new Set(hint.proof.knownMines.map(cellLabel));
@@ -106,47 +150,84 @@ export function isValidExplanation(text, hint) {
   return true;
 }
 
+const isShortText = (value, max) => typeof value === 'string' && value.trim() !== '' && value.length <= max;
+
+// Checks a structured reply. The explanation must name the safe cell, the tip
+// must not name any cell, and all the text together must pass isValidExplanation.
+export function validateStructured(output, hint) {
+  if (!output || typeof output !== 'object') return null;
+  const { explanation, steps, tip } = output;
+  if (!isShortText(explanation, MAX_FIELD_LENGTH.explanation)) return null;
+  if (!Array.isArray(steps) || steps.length === 0 || steps.length > MAX_STEPS) return null;
+  if (!steps.every((step) => isShortText(step, MAX_FIELD_LENGTH.step))) return null;
+  if (!isShortText(tip, MAX_FIELD_LENGTH.tip) || mentionsAnyCell(tip)) return null;
+  if (!isValidExplanation(explanation, hint, { maxLength: MAX_FIELD_LENGTH.explanation })) return null;
+
+  // Each field is checked as its own sentence so one field's claim can't run into the next.
+  const fields = [explanation, ...steps, tip].map((text) => text.trim().replace(/[.!?]*$/, '.'));
+  const combinedLimit = Math.max(1200, (hint.explanation?.length ?? 0) + 600);
+  if (!isValidExplanation(fields.join(' '), hint, { maxLength: combinedLimit })) return null;
+
+  return { explanation: explanation.trim(), steps: steps.map((s) => s.trim()), tip: tip.trim() };
+}
+
 function clientFromEnv() {
   if (!process.env.ANTHROPIC_API_KEY) return null;
   return new Anthropic({ timeout: TIMEOUT_MS, maxRetries: 0 });
 }
 
-// `client` can be replaced in tests; pass null to always use the template.
+function modeFromEnv() {
+  const mode = (process.env.AI_MODE || 'live').trim().toLowerCase();
+  if (AI_MODES.includes(mode)) return mode;
+  console.warn(`Unknown AI_MODE "${process.env.AI_MODE}"; using "live". Choose one of: ${AI_MODES.join(', ')}.`);
+  return 'live';
+}
+
+async function askClaude(client, model, hint, logger) {
+  const response = await client.messages.create({
+    model,
+    max_tokens: MAX_TOKENS,
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: OUTPUT_SCHEMA } },
+    system: SYSTEM_PROMPT,
+    messages: [{ role: 'user', content: buildPrompt(hint) }],
+  });
+  if (response.stop_reason !== 'end_turn') {
+    logger.warn(`Hint LLM stopped with "${response.stop_reason}"; using the template.`);
+    return null;
+  }
+  const text = response.content.filter((block) => block.type === 'text').map((block) => block.text).join('');
+  try {
+    return JSON.parse(text);
+  } catch {
+    logger.warn('Hint LLM reply was not valid JSON; using the template.');
+    return null;
+  }
+}
+
+// `client` and `mode` can be replaced in tests; client: null always uses the template.
 export function createHintExplainer({
-  client = clientFromEnv(),
+  mode = modeFromEnv(),
+  client = mode === 'live' ? clientFromEnv() : null,
   model = process.env.HINT_MODEL || DEFAULT_MODEL,
   logger = console,
 } = {}) {
   const template = (hint) => ({ ...hint, explanationSource: 'template' });
 
   return async function explainHint(hint) {
-    // Only safe-cell hints have a proof to reword.
-    if (!client || hint.type !== 'safe') return template(hint);
+    // Only safe-cell hints have a proof to explain.
+    if (hint.type !== 'safe' || mode === 'off') return template(hint);
+    if (mode === 'live' && !client) return template(hint);
 
     try {
-      const response = await client.messages.create({
-        model,
-        max_tokens: MAX_TOKENS,
-        output_config: { effort: 'low' },
-        system: SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: buildPrompt(hint) }],
-      });
+      const raw = mode === 'mock' ? mockStructured(hint) : await askClaude(client, model, hint, logger);
+      if (!raw) return template(hint);
 
-      if (response.stop_reason !== 'end_turn') {
-        logger.warn(`Hint LLM stopped with "${response.stop_reason}"; using the template.`);
+      const checked = validateStructured(raw, hint);
+      if (!checked) {
+        logger.warn(`Hint ${mode === 'mock' ? 'mock' : 'LLM'} reply failed the safety check; using the template.`);
         return template(hint);
       }
-      const text = response.content
-        .filter((block) => block.type === 'text')
-        .map((block) => block.text)
-        .join(' ')
-        .trim();
-
-      if (!isValidExplanation(text, hint)) {
-        logger.warn('Hint LLM reply failed the safety check; using the template.');
-        return template(hint);
-      }
-      return { ...hint, explanation: text, explanationSource: 'ai' };
+      return { ...hint, ...checked, explanationSource: mode === 'mock' ? 'mock' : 'ai' };
     } catch (err) {
       logger.warn(`Hint LLM call failed (${err.status ?? err.name}); using the template.`);
       return template(hint);

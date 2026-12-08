@@ -90,6 +90,7 @@ Nothing needs configuring to run the prototype. To change the defaults, copy `ba
 | `HINTS_PER_GAME` | `3` | Hints allowed per game |
 | `ANTHROPIC_API_KEY` | *(none)* | Turns on AI hint explanations. Without it, hints use the template text |
 | `HINT_MODEL` | `claude-haiku-5-5` | Claude model that rewords hint explanations |
+| `AI_MODE` | `live` | `live` uses Claude when a key is set, `mock` builds the AI-style explanation without an API call, `off` always uses the template |
 
 If you change `PORT`, start the frontend with `API_PROXY_TARGET=http://localhost:<port> npm run dev` so the
 proxy follows. `frontend/.env.example` documents `VITE_API_URL`, which is only needed if the frontend is
@@ -104,8 +105,9 @@ served separately from the API. Never commit a real `.env` file.
 3. **Right-click** a cell to flag it. The 🚩 counter goes down. On a phone, tick **Flag mode** and tap.
 4. Press **Get Hint** in the AI Hint panel. A provably safe square turns yellow, and the panel explains
    which numbers prove it. Each game allows 3 hints. Before the first click, the hint is a free tip.
-   With `ANTHROPIC_API_KEY` set, the label under the explanation reads **Explained by AI**; without it,
-   **Standard explanation**.
+   With `ANTHROPIC_API_KEY` set, the hint shows a one-line explanation, numbered steps and a tip, labelled
+   **Explained by AI**. With `AI_MODE=mock`, it shows the same layout labelled **AI mock mode** without calling
+   the API. Otherwise it shows the solver's text, labelled **Standard explanation**.
 5. Hit a mine to lose (all mines are shown, wrong flags are marked ❌). Clear every safe cell to win.
    A named win is saved and highlighted on the **Leaderboard**, which has a tab for each difficulty.
 6. Stop the backend and click a cell: the app shows an error message instead of failing silently.
@@ -119,17 +121,18 @@ cd backend
 npm test
 ```
 
-There are 31 tests:
+There are 32 tests:
 
 - **Solver:** plays 300 random games by following hints and checks that no hint ever points at a mine. Also checks
   the proof contents and the "no guaranteed safe move" case.
 - **Game rules:** safe first click, flood fill, win/loss, flags, and mines staying hidden during play.
 - **API:** status codes, validation, a full game won through the API, the hint limit, and the leaderboard.
-- **AI hint explainer:** uses a fake LLM client (no network, no API key). Checks that a faithful rewording is
-  used and that the solver's own explanation passes the safety check in 300 random games, that the prompt
-  never contains hidden mines, and that replies which name a wrong or extra cell (in any common format), call a
-  deduced mine safe, or call the hinted cell a mine, as well as API errors and cut-off replies, all fall back
-  to the template.
+- **AI hint explainer:** uses a fake LLM client (no network, no API key). Checks that a valid structured reply
+  is used, that the request asks for the JSON schema, that the prompt never contains hidden mines, and that
+  `AI_MODE=mock` works without calling the API. In 300 random games, both the solver's own explanation and the
+  mock output pass the safety check. Replies that name a wrong or extra cell (in any common format), call a
+  deduced mine safe, call the hinted cell a mine, put a cell in the tip, or miss a field, as well as API errors,
+  cut-off replies and invalid JSON, all fall back to the template.
 
 ### Calling the API directly
 
@@ -160,7 +163,7 @@ curl "http://localhost:3001/api/leaderboard?difficulty=beginner&limit=5"
 | GET | `/api/games/:gameId` | Current game state |
 | POST | `/api/games/:gameId/reveal` | Reveal `{ "row", "col" }`; records a score on a named win |
 | POST | `/api/games/:gameId/flag` | Toggle a flag `{ "row", "col" }` |
-| POST | `/api/games/:gameId/hint` | Solver-backed hint: a safe cell, its proof, and an explanation (`explanationSource`: `ai` or `template`) |
+| POST | `/api/games/:gameId/hint` | Solver-backed hint: a safe cell, its proof, and an explanation. AI and mock hints add `steps` and `tip` (`explanationSource`: `ai`, `mock` or `template`) |
 | GET | `/api/leaderboard?difficulty=&limit=` | Top times for one difficulty |
 
 Errors always look like `{ "error": { "status": 400, "message": "..." } }`:
@@ -171,7 +174,21 @@ Planned Phase III endpoints (sign up, log in, my stats, game history, post-game 
 
 ## AI hint explanations
 
-The solver picks every hint; the LLM only rewords the explanation. `backend/lib/hintExplainer.js`:
+The solver picks every hint; the LLM only rewords the explanation. It answers in **structured JSON** (the API's
+structured output feature enforces the schema), which React shows as a short explanation, numbered steps and a tip:
+
+```json
+{
+  "explanation": "Row 1, column 2 is safe to reveal.",
+  "steps": [
+    "The 1 at row 1, column 4 has only one hidden neighbor left, so row 1, column 3 must be a mine.",
+    "The 1 at row 2, column 3 already touches that mine, so its other hidden neighbors are safe."
+  ],
+  "tip": "When a number already touches all of its mines, the rest of its hidden neighbors are safe."
+}
+```
+
+`backend/lib/hintExplainer.js`:
 
 1. Sends Claude **only the proof**: the safe cell, the numbers used, the mines the solver deduced (and which
    numbers proved them) and the template explanation. The hidden mine layout is never sent, so the LLM can't
@@ -179,8 +196,12 @@ The solver picks every hint; the LLM only rewords the explanation. `backend/lib/
 2. **Checks the reply** before using it. Every cell it mentions must be part of the proof, it must name the
    hinted cell and never call it a mine, and any part of a sentence that names a deduced mine must say it is a
    mine (never "safe"). Cells written in a form the check can't read make the reply fail.
+   Every JSON field is checked on its own and together, and the tip may not name any cell.
 3. **Falls back to the template** if the check fails, the call errors or takes more than 8 seconds, the reply
    is cut off, or no `ANTHROPIC_API_KEY` is set. The game works the same without a key.
+
+Set `AI_MODE=mock` to see the same structured explanation without an API key: the server builds it from the
+solver's proof and runs it through the same safety check. `AI_MODE=off` always uses the template.
 
 Only Express calls the API, so the key never reaches the browser. The 3-hints-per-game limit caps the cost,
 and the hint is counted before the LLM call, so parallel requests can't get around it.

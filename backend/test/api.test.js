@@ -12,7 +12,7 @@ let baseUrl;
 
 before(async () => {
   // client: null keeps these tests offline: hints always use the template.
-  const hintExplainer = createHintExplainer({ client: null });
+  const hintExplainer = createHintExplainer({ mode: 'off', client: null });
   server = createApp({ gameStore, scoreStore, hintExplainer }).listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   baseUrl = `http://localhost:${server.address().port}/api`;
