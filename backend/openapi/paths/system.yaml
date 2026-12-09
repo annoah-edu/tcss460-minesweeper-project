@@ -1,0 +1,43 @@
+health:
+  get:
+    tags: [System]
+    summary: Health check
+    description: Returns `ok` when the API is running.
+    operationId: getHealth
+    responses:
+      '200':
+        description: The API is up.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  example: ok
+
+difficulties:
+  get:
+    tags: [System]
+    summary: List difficulty presets
+    description: Board size and mine count for each difficulty.
+    operationId: listDifficulties
+    responses:
+      '200':
+        description: All difficulty presets.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [difficulties]
+              properties:
+                difficulties:
+                  type: array
+                  items:
+                    $ref: '../components/schemas.yaml#/Difficulty'
+            example:
+              difficulties:
+                - { id: beginner, rows: 9, cols: 9, mines: 10 }
+                - { id: intermediate, rows: 16, cols: 16, mines: 40 }
+                - { id: expert, rows: 16, cols: 30, mines: 99 }

@@ -1,0 +1,247 @@
+DifficultyId:
+  type: string
+  enum: [beginner, intermediate, expert]
+  default: beginner
+
+Difficulty:
+  type: object
+  required: [id, rows, cols, mines]
+  properties:
+    id:
+      $ref: '#/DifficultyId'
+    rows: { type: integer, example: 9 }
+    cols: { type: integer, example: 9 }
+    mines: { type: integer, example: 10 }
+
+ErrorResponse:
+  type: object
+  required: [error]
+  properties:
+    error:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: integer
+          example: 400
+        message:
+          type: string
+
+NewGameRequest:
+  type: object
+  required: [difficulty]
+  properties:
+    difficulty:
+      $ref: '#/DifficultyId'
+    playerName:
+      type: string
+      nullable: true
+      description: |
+        Optional. 1-20 letters, numbers, spaces, underscores or hyphens (trimmed).
+        Needed for a win to be saved on the leaderboard. An empty string or `null`
+        means no name.
+      pattern: '^[A-Za-z0-9 _-]{1,20}$'
+      example: alex
+
+CellRequest:
+  type: object
+  required: [row, col]
+  description: Zero-based coordinates; must be whole numbers inside the board.
+  properties:
+    row: { type: integer, minimum: 0, example: 4 }
+    col: { type: integer, minimum: 0, example: 4 }
+
+Cell:
+  description: |
+    What the player can see in one cell:
+    - an integer `0`-`8`: revealed, number of adjacent mines
+    - `hidden`: not revealed
+    - `flag`: flagged by the player
+    - once the game is **lost**: `mine` (an unflagged mine), `exploded` (the mine that was clicked), `wrong-flag` (a flag on a safe cell)
+    Unrevealed mines are never shown while the game is in progress.
+  oneOf:
+    - type: integer
+      minimum: 0
+      maximum: 8
+    - type: string
+      enum: [hidden, flag, mine, exploded, wrong-flag]
+
+Game:
+  type: object
+  required:
+    - gameId
+    - difficulty
+    - playerName
+    - rows
+    - cols
+    - mines
+    - flagsPlaced
+    - minesRemaining
+    - status
+    - elapsedSeconds
+    - hintsUsed
+    - hintsRemaining
+    - board
+  properties:
+    gameId:
+      type: string
+      format: uuid
+    difficulty:
+      $ref: '#/DifficultyId'
+    playerName:
+      type: string
+      nullable: true
+    rows: { type: integer, example: 9 }
+    cols: { type: integer, example: 9 }
+    mines: { type: integer, example: 10 }
+    flagsPlaced: { type: integer, example: 2 }
+    minesRemaining:
+      type: integer
+      description: '`mines` minus `flagsPlaced`. Can go negative if the player over-flags.'
+      example: 8
+    status:
+      type: string
+      enum: [ready, playing, won, lost]
+      description: '`ready` until the first reveal, then `playing`, then `won` or `lost`.'
+    elapsedSeconds:
+      type: number
+      description: Seconds since the first reveal (0 while `ready`). Stops when the game ends.
+      example: 12.3
+    hintsUsed: { type: integer, example: 1 }
+    hintsRemaining: { type: integer, example: 2 }
+    board:
+      type: array
+      description: '`rows` arrays of `cols` cells each.'
+      items:
+        type: array
+        items:
+          $ref: '#/Cell'
+      example:
+        - [hidden, 1, 0, 0]
+        - [hidden, 2, 1, 0]
+        - [flag, hidden, 1, 0]
+
+Score:
+  type: object
+  required: [scoreId, playerName, difficulty, timeSeconds, hintsUsed, completedAt, rank]
+  properties:
+    scoreId:
+      type: string
+      format: uuid
+    playerName: { type: string, example: alex }
+    difficulty:
+      $ref: '#/DifficultyId'
+    timeSeconds: { type: number, example: 42.7 }
+    hintsUsed: { type: integer, example: 1 }
+    completedAt:
+      type: string
+      format: date-time
+    rank:
+      type: integer
+      minimum: 1
+      description: Position on that difficulty's leaderboard (1 = fastest).
+
+RevealResponse:
+  allOf:
+    - $ref: '#/Game'
+    - type: object
+      required: [newScore]
+      properties:
+        newScore:
+          allOf:
+            - $ref: '#/Score'
+          nullable: true
+          description: The saved score if this reveal won a named game, otherwise `null`.
+
+CellPosition:
+  type: object
+  required: [row, col]
+  description: Zero-based coordinates.
+  properties:
+    row: { type: integer, minimum: 0 }
+    col: { type: integer, minimum: 0 }
+
+NumberCell:
+  allOf:
+    - $ref: '#/CellPosition'
+    - type: object
+      required: [value]
+      properties:
+        value:
+          type: integer
+          minimum: 0
+          maximum: 8
+          description: The revealed number at that cell.
+
+HintProof:
+  type: object
+  description: The numbers and deduced mines the solver used. Only present on `safe` hints.
+  required: [rule, numbers, knownMines, mineSteps]
+  properties:
+    rule:
+      type: string
+      enum: [satisfied, subset]
+      description: |
+        `satisfied`: a number already touches that many known mines, so its other hidden neighbors are safe.
+        `subset`: comparing two overlapping numbers shows the extra cells around the larger one are safe.
+    numbers:
+      type: array
+      description: The revealed numbers the conclusion rests on (one for `satisfied`, two for `subset`).
+      items:
+        $ref: '#/NumberCell'
+    knownMines:
+      type: array
+      description: Mines the solver deduced first and relied on.
+      items:
+        $ref: '#/CellPosition'
+    mineSteps:
+      type: array
+      description: For each known mine, the numbers that prove it.
+      items:
+        type: object
+        required: [mine, numbers]
+        properties:
+          mine:
+            $ref: '#/CellPosition'
+          numbers:
+            type: array
+            items:
+              $ref: '#/NumberCell'
+
+Hint:
+  type: object
+  required: [type, explanation, explanationSource]
+  properties:
+    type:
+      type: string
+      enum: [first-move, safe, none]
+      description: |
+        `first-move`: a free tip before the first click (board center).
+        `safe`: a provably safe cell.
+        `none`: no guaranteed safe move exists; the player must guess.
+    row:
+      type: integer
+      minimum: 0
+      description: Row of the suggested cell. Absent when `type` is `none`.
+    col:
+      type: integer
+      minimum: 0
+      description: Column of the suggested cell. Absent when `type` is `none`.
+    explanation:
+      type: string
+      description: Plain-text explanation. Row and column numbers in the text are 1-based.
+    explanationSource:
+      type: string
+      enum: [ai, template]
+      description: '`ai` if the LLM reworded it and it passed the safety check, otherwise `template`.'
+    proof:
+      $ref: '#/HintProof'
+
+HintResponse:
+  type: object
+  required: [hint, hintsUsed, hintsRemaining]
+  properties:
+    hint:
+      $ref: '#/Hint'
+    hintsUsed: { type: integer }
+    hintsRemaining: { type: integer }

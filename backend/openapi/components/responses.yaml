@@ -1,0 +1,43 @@
+BadRequest:
+  description: Invalid input (bad difficulty, player name, or cell coordinates), or the body is not valid JSON.
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      examples:
+        difficulty:
+          value:
+            error: { status: 400, message: 'difficulty must be one of: beginner, intermediate, expert.' }
+        cell:
+          value:
+            error: { status: 400, message: 'row and col must be whole numbers with 0 <= row < 9 and 0 <= col < 9.' }
+        json:
+          value:
+            error: { status: 400, message: Request body must be valid JSON. }
+
+GameNotFound:
+  description: No game exists with that id (it may have been removed after 24 hours).
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: { status: 404, message: 'No game found with id 0b9f6c1e-5a43-4a0e-9d7c-2f6f4b8a1c11.' }
+
+GameOver:
+  description: The game is already won or lost. Start a new game to keep playing.
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: { status: 409, message: 'This game is already over (lost). Start a new game to keep playing.' }
+
+PayloadTooLarge:
+  description: The request body is larger than 10 KB.
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: { status: 413, message: Request body is too large. }

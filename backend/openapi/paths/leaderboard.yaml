@@ -1,0 +1,55 @@
+leaderboard:
+  get:
+    tags: [Leaderboard]
+    summary: Top times for one difficulty
+    description: |
+      Scores are ranked by time (fastest first). Ties are broken by who finished
+      first. Only named wins are recorded.
+    operationId: getLeaderboard
+    parameters:
+      - name: difficulty
+        in: query
+        description: Which leaderboard to read.
+        schema:
+          $ref: '../components/schemas.yaml#/DifficultyId'
+      - name: limit
+        in: query
+        description: How many scores to return.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 10
+    responses:
+      '200':
+        description: The ranked scores for the difficulty.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [difficulty, scores]
+              properties:
+                difficulty:
+                  $ref: '../components/schemas.yaml#/DifficultyId'
+                scores:
+                  type: array
+                  items:
+                    $ref: '../components/schemas.yaml#/Score'
+            example:
+              difficulty: beginner
+              scores:
+                - scoreId: 6f1c2a0e-3b7d-4c55-9a51-0d1e2f3a4b01
+                  playerName: sample_alex
+                  difficulty: beginner
+                  timeSeconds: 18.4
+                  hintsUsed: 0
+                  completedAt: '2026-11-01T18:22:05.000Z'
+                  rank: 1
+      '400':
+        description: '`difficulty` or `limit` is invalid.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/ErrorResponse'
+            example:
+              error: { status: 400, message: 'limit must be a whole number from 1 to 50.' }

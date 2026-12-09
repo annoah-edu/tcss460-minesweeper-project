@@ -1,0 +1,192 @@
+games:
+  post:
+    tags: [Games]
+    summary: Start a new game
+    description: |
+      Creates a game. Mines are not placed until the first reveal, so the first
+      click is always safe. `playerName` is optional; without one the game is
+      playable but a win is not saved to the leaderboard.
+    operationId: createGame
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/NewGameRequest'
+          example:
+            difficulty: beginner
+            playerName: alex
+    responses:
+      '201':
+        description: The new game.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Game'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '413':
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+
+game:
+  parameters:
+    - $ref: '../components/parameters.yaml#/GameId'
+  get:
+    tags: [Games]
+    summary: Get the current game state
+    operationId: getGame
+    responses:
+      '200':
+        description: The current state of the game.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Game'
+      '404':
+        $ref: '../components/responses.yaml#/GameNotFound'
+
+reveal:
+  parameters:
+    - $ref: '../components/parameters.yaml#/GameId'
+  post:
+    tags: [Games]
+    summary: Reveal a cell
+    description: |
+      The first reveal places the mines (never on or next to the clicked cell) and
+      starts the timer. Revealing a 0 flood-fills its neighbors. Revealing a flagged
+      or already revealed cell changes nothing and still returns `200`.
+
+      If this reveal wins the game and the game has a `playerName`, the score is
+      saved and returned as `newScore`; otherwise `newScore` is `null`.
+    operationId: revealCell
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/CellRequest'
+          example: { row: 4, col: 4 }
+    responses:
+      '200':
+        description: The game after the reveal.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/RevealResponse'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '404':
+        $ref: '../components/responses.yaml#/GameNotFound'
+      '409':
+        $ref: '../components/responses.yaml#/GameOver'
+      '413':
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+
+flag:
+  parameters:
+    - $ref: '../components/parameters.yaml#/GameId'
+  post:
+    tags: [Games]
+    summary: Toggle a flag on a cell
+    description: Flags a hidden cell, or removes the flag if there already is one. Revealed cells are ignored.
+    operationId: toggleFlag
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/CellRequest'
+          example: { row: 0, col: 8 }
+    responses:
+      '200':
+        description: The game after the flag was toggled.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Game'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '404':
+        $ref: '../components/responses.yaml#/GameNotFound'
+      '409':
+        $ref: '../components/responses.yaml#/GameOver'
+      '413':
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+
+hint:
+  parameters:
+    - $ref: '../components/parameters.yaml#/GameId'
+  post:
+    tags: [Games]
+    summary: Get a hint
+    description: |
+      A rule-based solver finds a cell that is provably safe from the visible
+      numbers. If an LLM is configured it rewords the explanation (after its reply
+      is checked against the proof); otherwise, or if that fails, the solver's own
+      template text is used. Check `explanationSource` to see which.
+
+      Before the first click the hint is a free tip (`first-move`) and does not
+      count against the limit. Every other hint counts, including `none`.
+      The limit is `HINTS_PER_GAME` (default 3). No request body is needed.
+    operationId: getHint
+    responses:
+      '200':
+        description: The hint and how many hints are left.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/HintResponse'
+            examples:
+              safe:
+                summary: A provably safe cell
+                value:
+                  hint:
+                    type: safe
+                    row: 2
+                    col: 3
+                    explanation: The 1 at row 2, column 2 already touches 1 known mine, so its other hidden neighbors, including row 3, column 4, are safe.
+                    proof:
+                      rule: satisfied
+                      numbers:
+                        - { row: 1, col: 1, value: 1 }
+                      knownMines:
+                        - { row: 0, col: 0 }
+                      mineSteps:
+                        - mine: { row: 0, col: 0 }
+                          numbers:
+                            - { row: 1, col: 0, value: 1 }
+                    explanationSource: ai
+                  hintsUsed: 1
+                  hintsRemaining: 2
+              firstMove:
+                summary: Before the first click
+                value:
+                  hint:
+                    type: first-move
+                    row: 4
+                    col: 4
+                    explanation: Your first click is always safe and always opens an area. The middle of the board is a good start.
+                    explanationSource: template
+                  hintsUsed: 0
+                  hintsRemaining: 3
+              none:
+                summary: No guaranteed safe move
+                value:
+                  hint:
+                    type: none
+                    explanation: No guaranteed safe move was found from the numbers on the board. You may need to guess.
+                    explanationSource: template
+                  hintsUsed: 2
+                  hintsRemaining: 1
+      '404':
+        $ref: '../components/responses.yaml#/GameNotFound'
+      '409':
+        $ref: '../components/responses.yaml#/GameOver'
+      '429':
+        description: The hint limit for this game has been reached.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/ErrorResponse'
+            example:
+              error: { status: 429, message: 'Hint limit reached (3 per game).' }

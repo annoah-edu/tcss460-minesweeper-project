@@ -1,0 +1,9 @@
+GameId:
+  name: gameId
+  in: path
+  required: true
+  description: The `gameId` returned when the game was created.
+  schema:
+    type: string
+    format: uuid
+  example: 0b9f6c1e-5a43-4a0e-9d7c-2f6f4b8a1c11
