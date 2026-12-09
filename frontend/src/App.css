@@ -65,9 +65,6 @@ body {
 .nav-links a { color: var(--muted); text-decoration: none; }
 .nav-links a:hover { color: var(--text); }
 .nav-links a[aria-current='page'] { color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 6px; }
-.nav-disabled { color: #475569; cursor: not-allowed; }
-
-.nav-auth { display: flex; gap: 8px; }
 
 .layout {
   display: grid;
@@ -126,7 +123,6 @@ button.primary, button.ghost {
 
 button.primary { border: none; background: var(--accent); color: #0f172a; }
 button.ghost { border: 1px solid var(--panel-border); background: transparent; color: var(--text); }
-.nav-auth button { padding: 6px 14px; font-size: 0.85rem; }
 button.primary:disabled, button.ghost:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .error { color: var(--danger); margin: 8px 0; }

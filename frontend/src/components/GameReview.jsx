@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { getReview } from '../api.js';
 import './GameReview.css';
 
-// Friendly names for the tools the AI called (see backend/lib/gameReview.js).
+// Friendly names for the tools the AI called (see services/ai/lib/gameReview.js).
 const TOOL_NAMES = { get_game_state: 'your board', get_hint_proof: "the solver's proof" };
 
 // Shown under the board once a game ends. Remount it with key={gameId} so a
