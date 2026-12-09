@@ -1,5 +1,5 @@
-const PHASE_III = 'Coming in Phase III with user accounts';
-
+// User accounts and My Stats were cut from Phase III so the required service
+// split and integrations came first; the navbar only shows what works.
 export default function NavBar() {
   return (
     <header className="navbar">
@@ -11,14 +11,8 @@ export default function NavBar() {
 
         <nav className="nav-links" aria-label="Main">
           <a href="#top" aria-current="page">Play</a>
-          <span className="nav-disabled" title={PHASE_III}>My Stats</span>
           <a href="#leaderboard">Leaderboard</a>
         </nav>
-
-        <div className="nav-auth">
-          <button type="button" className="ghost" disabled title={PHASE_III}>Log in</button>
-          <button type="button" className="primary" disabled title={PHASE_III}>Sign up</button>
-        </div>
       </div>
     </header>
   );

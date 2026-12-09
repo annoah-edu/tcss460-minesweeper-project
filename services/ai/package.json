@@ -1,0 +1,21 @@
+{
+  "name": "minementor-ai-service",
+  "version": "0.3.0",
+  "private": true,
+  "description": "MineMentor AI service: Claude hint explanations and the post-game review",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "dotenv": "^16.6.1",
+    "express": "^4.22.3"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

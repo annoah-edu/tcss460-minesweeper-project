@@ -4,6 +4,12 @@ const TITLES = {
   none: 'No guaranteed safe move',
 };
 
+const SOURCE_LABELS = {
+  ai: '✨ Explained by AI, checked against the solver',
+  mock: '🧪 AI mock mode (no API call)',
+  template: 'Standard explanation',
+};
+
 export default function HintPanel({ game, hint, onGetHint, busy }) {
   const playing = game && (game.status === 'ready' || game.status === 'playing');
   const outOfHints = game && game.status === 'playing' && game.hintsRemaining <= 0;
@@ -25,11 +31,22 @@ export default function HintPanel({ game, hint, onGetHint, busy }) {
           <>
             <strong>{TITLES[hint.type]}</strong>
             <p>{hint.explanation}</p>
+            {/* AI and mock hints arrive as structured JSON: steps and a tip. */}
+            {hint.steps?.length > 0 && (
+              <ol className="hint-steps">
+                {hint.steps.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
+            )}
+            {hint.tip && (
+              <p className="hint-tip">
+                <span className="hint-tip-label">Remember:</span> {hint.tip}
+              </p>
+            )}
             {hint.type === 'safe' && (
               <span className={`hint-source hint-source--${hint.explanationSource}`}>
-                {hint.explanationSource === 'ai'
-                  ? '✨ Explained by AI, checked against the solver'
-                  : 'Standard explanation'}
+                {SOURCE_LABELS[hint.explanationSource] ?? SOURCE_LABELS.template}
               </span>
             )}
           </>

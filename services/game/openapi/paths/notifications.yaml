@@ -1,0 +1,33 @@
+notifications:
+  get:
+    tags: [Integrations]
+    summary: Recent Discord announcements (integration service)
+    description: |
+      Answered by the **integration service**. When a win sets a new best time
+      for its difficulty, the game service asks the integration service to post
+      it to Discord through an incoming webhook (`DISCORD_WEBHOOK_URL`). This
+      lists the latest 20 announcements and whether each one was delivered.
+    operationId: listNotifications
+    responses:
+      '200':
+        description: The latest announcements, newest first.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [discordConfigured, notifications]
+              properties:
+                discordConfigured: { type: boolean }
+                notifications:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      playerName: { type: string }
+                      difficulty: { type: string }
+                      timeSeconds: { type: number }
+                      hintsUsed: { type: integer }
+                      delivered: { type: boolean }
+                      reason: { type: string }
+                      content: { type: string }
+                      at: { type: string, format: date-time }

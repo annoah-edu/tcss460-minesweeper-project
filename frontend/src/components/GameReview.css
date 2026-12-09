@@ -1,0 +1,28 @@
+/* Post-game review (GameReview.jsx). Kept out of App.css so it doesn't overlap other work. */
+.game-review {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: rgb(15 23 42 / 0.5);
+}
+
+.game-review h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.game-review p {
+  margin: 0 0 10px;
+  line-height: 1.5;
+}
+
+.review-source {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+}
+
+.review-source--ai { background: rgba(167, 139, 250, 0.2); color: #c4b5fd; }
+.review-source--template { background: rgba(148, 163, 184, 0.15); color: var(--muted); }

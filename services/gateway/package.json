@@ -1,0 +1,22 @@
+{
+  "name": "minementor-gateway",
+  "version": "0.3.0",
+  "private": true,
+  "description": "MineMentor API gateway: the only service the browser talks to",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "dotenv": "^16.6.1",
+    "express": "^4.22.3",
+    "http-proxy-middleware": "^3.0.11"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

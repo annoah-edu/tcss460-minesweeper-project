@@ -10,17 +10,17 @@ async function request(path, { method = 'GET', body } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error('Could not reach the server. Is the backend running?');
+    throw new Error('Could not reach the server. Are the services running (npm run dev)?');
   }
 
   let data = null;
   try {
     data = await res.json();
   } catch {
-    // Not JSON: usually the dev proxy reporting that the backend is down.
+    // Not JSON: usually the dev proxy reporting that the gateway is down.
   }
   if (!res.ok) {
-    throw new Error(data?.error?.message ?? `Server error (${res.status}). Is the backend running?`);
+    throw new Error(data?.error?.message ?? `Server error (${res.status}). Are the services running (npm run dev)?`);
   }
   return data;
 }
@@ -44,6 +44,10 @@ export function flagCell(gameId, row, col) {
 
 export function getHint(gameId) {
   return request(`/games/${gameId}/hint`, { method: 'POST' });
+}
+
+export function getReview(gameId) {
+  return request(`/games/${gameId}/review`, { method: 'POST' });
 }
 
 export function getLeaderboard(difficulty, limit = 10) {

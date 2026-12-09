@@ -1,0 +1,51 @@
+openapi: 3.0.3
+info:
+  title: MineMentor Minesweeper API
+  version: 0.3.0
+  description: |
+    Express Web API for the TCSS 460 MineMentor project (The Flaggers, Group 4).
+
+    The **server owns the board**: mine positions never reach the client, and the
+    server decides wins and losses and times every game. Hints come from a
+    rule-based solver; an LLM may reword the explanation, but the solver always
+    decides which cell is safe.
+
+    The browser calls the **API gateway**, which forwards each route to the service
+    that owns it: the game service (most routes), the AI service (game reviews) and
+    the integration service (Discord announcements). The save service, which owns the
+    database, has no public routes.
+
+    Every error leaves the API in the same shape: `{ "error": { "status", "message" } }`.
+servers:
+  - url: /api
+    description: Same host and port as this page
+tags:
+  - name: System
+    description: Health check and static configuration.
+  - name: Games
+    description: Create and play Minesweeper games.
+  - name: Leaderboard
+    description: Best times per difficulty.
+  - name: Integrations
+    description: New records posted to Discord.
+paths:
+  /health:
+    $ref: './paths/system.yaml#/health'
+  /difficulties:
+    $ref: './paths/system.yaml#/difficulties'
+  /games:
+    $ref: './paths/games.yaml#/games'
+  /games/{gameId}:
+    $ref: './paths/games.yaml#/game'
+  /games/{gameId}/reveal:
+    $ref: './paths/games.yaml#/reveal'
+  /games/{gameId}/flag:
+    $ref: './paths/games.yaml#/flag'
+  /games/{gameId}/hint:
+    $ref: './paths/games.yaml#/hint'
+  /games/{gameId}/review:
+    $ref: './paths/games.yaml#/review'
+  /leaderboard:
+    $ref: './paths/leaderboard.yaml#/leaderboard'
+  /notifications:
+    $ref: './paths/notifications.yaml#/notifications'

@@ -1,0 +1,15 @@
+{
+  "name": "minementor",
+  "version": "0.3.0",
+  "private": true,
+  "description": "MineMentor: Minesweeper that teaches you, as five Express services and a React frontend",
+  "scripts": {
+    "setup": "npm install && npm --prefix services/gateway install && npm --prefix services/game install && npm --prefix services/ai install && npm --prefix services/integration install && npm --prefix services/save install --ignore-scripts && npm --prefix frontend install",
+    "dev": "concurrently -k -n gateway,game,ai,integ,save,web -c cyan,green,magenta,yellow,blue,white \"npm --prefix services/gateway start\" \"npm --prefix services/game start\" \"npm --prefix services/ai start\" \"npm --prefix services/integration start\" \"npm --prefix services/save start\" \"npm --prefix frontend run dev\"",
+    "services": "concurrently -k -n gateway,game,ai,integ,save -c cyan,green,magenta,yellow,blue \"npm --prefix services/gateway start\" \"npm --prefix services/game start\" \"npm --prefix services/ai start\" \"npm --prefix services/integration start\" \"npm --prefix services/save start\"",
+    "test": "npm --prefix services/gateway test && npm --prefix services/game test && npm --prefix services/ai test && npm --prefix services/integration test && npm --prefix services/save test"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5"
+  }
+}
