@@ -199,7 +199,7 @@ review:
     summary: Review a finished game (AI service)
     description: |
       Answered by the **AI service** (the gateway forwards this one route there).
-      Claude reviews the game with tool calling: its `get_game_state` and
+      The LLM (Claude or Groq, see `AI_PROVIDER`) reviews the game with tool calling: its `get_game_state` and
       `get_hint_proof` tools fetch the facts from the game service. Without an
       API key, or if the AI fails, a template review built from the same facts is
       returned (`source: template`). With `AI_MODE=mock`, a scripted stand-in for

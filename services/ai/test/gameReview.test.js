@@ -62,12 +62,12 @@ async function listen(app) {
 }
 
 test('without an API key the template review is built from the game service data', async () => {
-  const review = await createGameReviewer({ mode: 'live', client: null, runTool: fakeTools(LOST).runTool })('g1');
+  const review = await createGameReviewer({ mode: 'live', provider: 'claude', client: null, runTool: fakeTools(LOST).runTool })('g1');
   assert.equal(review.source, 'template');
   assert.match(review.review, /row 1, column 1/);
   assert.match(review.review, /provably safe/);
 
-  const won = await createGameReviewer({ mode: 'live', client: null, runTool: fakeTools(WON).runTool })('g2');
+  const won = await createGameReviewer({ mode: 'live', provider: 'claude', client: null, runTool: fakeTools(WON).runTool })('g2');
   assert.match(won.review, /cleared the beginner board in 42\.2s using 0 hints/);
 });
 
@@ -78,7 +78,7 @@ test('the AI calls both tools, which fetch from the game service, and its review
     textReply('You hit the mine at row 1, column 1, but row 1, column 2 was provably safe.'),
   ]);
 
-  const review = await createGameReviewer({ mode: 'live', client, runTool: tools.runTool, logger: silent })('game-7');
+  const review = await createGameReviewer({ mode: 'live', provider: 'claude', client, runTool: tools.runTool, logger: silent })('game-7');
   assert.equal(review.source, 'ai');
   assert.deepEqual(review.toolsUsed, ['get_game_state', 'get_hint_proof']);
   // Each tool is fetched once for the right game, even though the state is also checked up front.
@@ -97,7 +97,7 @@ test('an unknown tool gets an error result instead of crashing', async () => {
     { stop_reason: 'tool_use', content: [toolCall('t1', 'get_game_state'), toolCall('t2', 'toString')] },
     textReply('Review text.'),
   ]);
-  const review = await createGameReviewer({ mode: 'live', client, runTool: fakeTools(LOST).runTool, logger: silent })('g');
+  const review = await createGameReviewer({ mode: 'live', provider: 'claude', client, runTool: fakeTools(LOST).runTool, logger: silent })('g');
   assert.equal(review.source, 'ai');
   assert.equal(client.requests[1].messages[2].content[1].is_error, true);
 });
@@ -110,7 +110,7 @@ test('falls back to the template when the AI skips the tools, fails, or never fi
     Array.from({ length: 4 }, (_, i) => ({ stop_reason: 'tool_use', content: [toolCall(`t${i}`, 'get_game_state')] })),
   ];
   for (const responses of cases) {
-    const reviewer = createGameReviewer({ mode: 'live', client: fakeClient(responses), runTool: fakeTools(LOST).runTool, logger: silent });
+    const reviewer = createGameReviewer({ mode: 'live', provider: 'claude', client: fakeClient(responses), runTool: fakeTools(LOST).runTool, logger: silent });
     const review = await reviewer('g');
     assert.equal(review.source, 'template');
     assert.equal(review.review, templateReview(LOST.state, LOST.proof).review);
@@ -120,7 +120,7 @@ test('falls back to the template when the AI skips the tools, fails, or never fi
 test('game service errors reach the player and no LLM call is made', async () => {
   const client = fakeClient([]);
   const runTool = async () => { throw new HttpError(409, 'A review is only available after the game ends.'); };
-  await assert.rejects(createGameReviewer({ mode: 'live', client, runTool, logger: silent })('g'), { status: 409 });
+  await assert.rejects(createGameReviewer({ mode: 'live', provider: 'claude', client, runTool, logger: silent })('g'), { status: 409 });
   assert.equal(client.requests.length, 0);
 });
 

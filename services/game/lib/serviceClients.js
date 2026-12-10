@@ -26,11 +26,14 @@ export function createAiHintExplainer({ baseUrl = AI_URL, logger = console } = {
     try {
       const { hint: explained } = await postJson(`${baseUrl}/internal/explain-hint`, { hint }, AI_TIMEOUT_MS);
       // Only the wording comes from the AI service; the cell and proof stay the solver's.
-      const { explanation, steps, tip, explanationSource } = explained ?? {};
+      const { explanation, steps, tip, explanationSource, aiProvider } = explained ?? {};
       if (typeof explanation !== 'string' || !['ai', 'mock', 'template'].includes(explanationSource)) {
         throw new Error('the AI service sent an unexpected reply');
       }
-      return { ...hint, explanation, steps, tip, explanationSource };
+      return {
+        ...hint, explanation, steps, tip, explanationSource,
+        ...(['claude', 'groq'].includes(aiProvider) && { aiProvider }),
+      };
     } catch (err) {
       logger.warn(`AI service unavailable (${err.message}); using the template explanation.`);
       return { ...hint, explanationSource: 'template' };

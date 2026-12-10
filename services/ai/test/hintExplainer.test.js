@@ -55,7 +55,7 @@ const textReply = (text, stop_reason = 'end_turn') => ({ stop_reason, content: [
 const jsonReply = (output, stop_reason) => textReply(JSON.stringify(output), stop_reason);
 const quietLogger = { warn() {} };
 // mode is passed explicitly so an AI_MODE in your shell can't change the tests.
-const liveExplainer = (client) => createHintExplainer({ mode: 'live', client, logger: quietLogger });
+const liveExplainer = (client) => createHintExplainer({ mode: 'live', provider: 'claude', client, logger: quietLogger });
 
 const goodOutput = {
   explanation: 'Row 1, column 2 is safe to reveal.',

@@ -6,7 +6,8 @@ MineMentor is a Minesweeper web app that teaches as you play. The **server owns 
 mine positions never reach the browser, and the server decides wins and losses and times every game.
 When a player asks for a hint, a **rule-based solver** finds a square that is provably safe and explains
 which numbers prove it. An LLM (Claude Haiku) rewords that explanation for beginners, but the solver always
-decides the hint and the LLM's reply is checked against the proof, so hints are never wrong. After a game,
+decides the hint and the LLM's reply is checked against the proof, so hints are never wrong. The AI service can
+use Claude or, on Groq's free tier, an open model (`AI_PROVIDER`). After a game,
 Claude can review it using tool calling, and new best times are posted to a Discord channel.
 
 **Phase II status:** a working client–server prototype of the core gameplay, the solver-backed hint, and a
@@ -40,7 +41,7 @@ API gateway :3000 ── forwards each public route to the service that owns it;
 | --- | --- | --- | --- |
 | **gateway** | 3000 | The only entry point for the browser; CORS; one health check for every service | all four services |
 | **game** | 3001 | Game rules, the solver, the hint limit, the public API and its OpenAPI docs | save, ai, integration |
-| **ai** | 3002 | Everything that calls Claude: hint wording and the post-game review. The only holder of `ANTHROPIC_API_KEY` | game (review tools) |
+| **ai** | 3002 | Everything that calls an LLM (Claude or Groq): hint wording and the post-game review. The only holder of the API keys | game (review tools) |
 | **integration** | 3003 | The external non-AI API: posts new best times to Discord | Discord |
 | **save** | 3004 | The SQLite database. The only service that reads or writes games and scores | — |
 
@@ -96,15 +97,28 @@ Nothing needs configuring to play. Each service has its own `.env.example`; copy
 | --- | --- | --- | --- |
 | ai | `ANTHROPIC_API_KEY` | *(none)* | Turns on Claude for hints and reviews. Without it, both use template text |
 | ai | `AI_MODE` | `live` | For hints and reviews: `live` uses Claude when a key is set, `mock` uses a scripted stand-in with no API call or key, `off` always uses the template |
+| ai | `AI_PROVIDER` | `claude` | Which API live mode calls: `claude` or `groq` |
+| ai | `GROQ_API_KEY` | *(none)* | Groq key (free tier), used when `AI_PROVIDER=groq` |
 | ai | `HINT_MODEL` / `REVIEW_MODEL` | `claude-haiku-5-5` | Claude models |
+| ai | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model for hints and reviews |
 | integration | `DISCORD_WEBHOOK_URL` | *(none)* | Discord webhook for new records. Without it, records are only logged |
 | game | `HINTS_PER_GAME` | `3` | Hints allowed per game |
 | save | `DB_FILE` | `services/save/data/*.db` | SQLite file |
 | gateway | `CORS_ORIGIN` | `http://localhost:5173` | Browser origin allowed to call the gateway directly |
 | all | `PORT`, `*_SERVICE_URL` | see the architecture table | Where each service listens and finds the others |
 
-Never commit a real `.env` file. The API key lives only in `services/ai/.env` and the webhook URL only in
+Never commit a real `.env` file. The API keys live only in `services/ai/.env` and the webhook URL only in
 `services/integration/.env`.
+
+### Using Groq (free)
+
+1. Create a key at **https://console.groq.com/keys**.
+2. In `services/ai/.env`: `GROQ_API_KEY=...`, `AI_PROVIDER=groq`, `AI_MODE=live`, then restart.
+3. Hints and reviews are labelled **Explained by AI (Groq)** / **Written by AI (Groq)**.
+
+Hints use Groq's strict JSON schema output and reviews use its tool calling, through the same safety check and
+fallbacks as Claude. The free tier is rate limited (about 30 requests a minute); if Groq says no, the solver's text
+is used.
 
 ### Setting up Discord
 
@@ -139,16 +153,17 @@ Player names can't ping anyone (`allowed_mentions` is empty), and only real Disc
 npm test
 ```
 
-There are 66 tests, run per service:
+There are 74 tests, run per service:
 
 - **gateway (4):** each public route reaches the right service with its body, `/internal` is never forwarded,
   the health check reports a down service, and a down service gives a 502 in the usual error format.
-- **game (28):** the solver plays 300 random games following hints and never points at a mine; game rules; the
+- **game (29):** the solver plays 300 random games following hints and never points at a mine; game rules; the
   public API end to end; the review data; the clients for the save, AI and integration services (including
   when they are down); and 8 parallel hint requests against a slow store never pass the 3-hint limit.
-- **ai (26):** the hint explainer with a fake Claude client (schema, safety check, fallbacks, mock mode, 300
+- **ai (33):** the hint explainer with a fake Claude client (schema, safety check, fallbacks, mock mode, 300
   random games), and the review: tool calls fetch from the game service, its 404/409 errors pass through,
-  every AI failure falls back to the template, and mock mode runs the real tool loop end to end.
+  every AI failure falls back to the template, and mock mode runs the real tool loop end to end. Groq has its own
+  tests with a fake client: the strict JSON request, OpenAI-style tool messages, and every fallback.
 - **integration (5):** the message text, webhook URL check, mentions turned off, and Discord failures.
 - **save (3):** games and scores read and written over HTTP.
 

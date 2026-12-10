@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { AI_MODES, modeFromEnv } from './aiMode.js';
+import { AI_MODES, modeFromEnv, providerFromEnv } from './aiMode.js';
+import { DEFAULT_GROQ_MODEL, groqClientFromEnv } from './groq.js';
 
 // Phase III: the LLM rewords the solver's explanation for a safe-cell hint.
 //
@@ -11,8 +12,8 @@ import { AI_MODES, modeFromEnv } from './aiMode.js';
 // reply fails that check, the call fails or times out, or no API key is set,
 // the template explanation from the solver is used instead, so a hint is never wrong.
 //
-// AI_MODE picks where the structured explanation comes from:
-//   live (default) - Claude, when ANTHROPIC_API_KEY is set; otherwise the template
+// AI_MODE picks where the structured explanation comes from (see aiMode.js):
+//   live (default) - the AI_PROVIDER (Claude or Groq), when its key is set; otherwise the template
 //   mock           - built from the proof on the server, no API call (for demos and grading)
 //   off            - always the template
 
@@ -169,12 +170,41 @@ export function validateStructured(output, hint) {
   const combinedLimit = Math.max(1200, (hint.explanation?.length ?? 0) + 600);
   if (!isValidExplanation(fields.join(' '), hint, { maxLength: combinedLimit })) return null;
 
-  return { explanation: explanation.trim(), steps: steps.map((s) => s.trim()), tip: tip.trim() };
+  return { explanation: capitalize(explanation.trim()), steps: steps.map((s) => capitalize(s.trim())), tip: capitalize(tip.trim()) };
 }
 
 function clientFromEnv() {
   if (!process.env.ANTHROPIC_API_KEY) return null;
   return new Anthropic({ timeout: TIMEOUT_MS, maxRetries: 0 });
+}
+
+// Groq (OpenAI-style API). Strict JSON schema output is supported on the gpt-oss models.
+async function askGroq(client, model, hint, logger) {
+  const response = await client.chat({
+    model,
+    max_completion_tokens: MAX_TOKENS,
+    // Only the gpt-oss models accept reasoning_effort.
+    ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: 'hint_explanation', strict: true, schema: OUTPUT_SCHEMA },
+    },
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: buildPrompt(hint) },
+    ],
+  });
+  const choice = response.choices?.[0];
+  if (choice?.finish_reason !== 'stop') {
+    logger.warn(`Hint LLM (Groq) stopped with "${choice?.finish_reason}"; using the template.`);
+    return null;
+  }
+  try {
+    return JSON.parse(choice.message.content);
+  } catch {
+    logger.warn('Hint LLM (Groq) reply was not valid JSON; using the template.');
+    return null;
+  }
 }
 
 async function askClaude(client, model, hint, logger) {
@@ -198,13 +228,15 @@ async function askClaude(client, model, hint, logger) {
   }
 }
 
-// `client` and `mode` can be replaced in tests; client: null always uses the template.
+// `client`, `mode` and `provider` can be replaced in tests; client: null always uses the template.
 export function createHintExplainer({
   mode = modeFromEnv(),
-  client = mode === 'live' ? clientFromEnv() : null,
-  model = process.env.HINT_MODEL || DEFAULT_MODEL,
+  provider = providerFromEnv(),
+  client = mode !== 'live' ? null : provider === 'groq' ? groqClientFromEnv(TIMEOUT_MS) : clientFromEnv(),
+  model = provider === 'groq' ? process.env.GROQ_MODEL || DEFAULT_GROQ_MODEL : process.env.HINT_MODEL || DEFAULT_MODEL,
   logger = console,
 } = {}) {
+  const ask = provider === 'groq' ? askGroq : askClaude;
   const template = (hint) => ({ ...hint, explanationSource: 'template' });
 
   return async function explainHint(hint) {
@@ -213,7 +245,7 @@ export function createHintExplainer({
     if (mode === 'live' && !client) return template(hint);
 
     try {
-      const raw = mode === 'mock' ? mockStructured(hint) : await askClaude(client, model, hint, logger);
+      const raw = mode === 'mock' ? mockStructured(hint) : await ask(client, model, hint, logger);
       if (!raw) return template(hint);
 
       const checked = validateStructured(raw, hint);
@@ -221,7 +253,9 @@ export function createHintExplainer({
         logger.warn(`Hint ${mode === 'mock' ? 'mock' : 'LLM'} reply failed the safety check; using the template.`);
         return template(hint);
       }
-      return { ...hint, ...checked, explanationSource: mode === 'mock' ? 'mock' : 'ai' };
+      if (mode === 'mock') return { ...hint, ...checked, explanationSource: 'mock' };
+      // aiProvider lets the hint panel say which AI wrote it.
+      return { ...hint, ...checked, explanationSource: 'ai', aiProvider: provider };
     } catch (err) {
       logger.warn(`Hint LLM call failed (${err.status ?? err.name}); using the template.`);
       return template(hint);

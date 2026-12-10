@@ -1,12 +1,13 @@
 import express from 'express';
 import { HttpError } from './lib/httpError.js';
-import { AI_MODES, createHintExplainer } from './lib/hintExplainer.js';
+import { createHintExplainer } from './lib/hintExplainer.js';
+import { modeFromEnv, providerFromEnv } from './lib/aiMode.js';
 import { createGameReviewer } from './lib/gameReview.js';
 import { reviewRouter } from './routes/review.js';
 import { internalRouter } from './routes/internal.js';
 
-// The AI service: everything that talks to Claude lives here, and it is the
-// only service that holds the ANTHROPIC_API_KEY.
+// The AI service: everything that talks to an LLM (Claude or Groq) lives here,
+// and it is the only service that holds the API keys.
 //   POST /internal/explain-hint      rewords a solver hint (called by the game service)
 //   POST /api/games/:gameId/review   post-game review with tool calling (via the gateway)
 
@@ -36,12 +37,13 @@ export function createApp({
   app.use(express.json({ limit: '100kb' }));
 
   app.get('/api/health', (req, res) => {
-    const mode = (process.env.AI_MODE || 'live').trim().toLowerCase();
     res.json({
       status: 'ok',
       service: 'ai',
-      aiMode: AI_MODES.includes(mode) ? mode : 'live',
+      aiMode: modeFromEnv(),
+      aiProvider: providerFromEnv(),
       claudeConfigured: Boolean(process.env.ANTHROPIC_API_KEY),
+      groqConfigured: Boolean(process.env.GROQ_API_KEY),
     });
   });
 

@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { HttpError } from './httpError.js';
-import { modeFromEnv } from './aiMode.js';
+import { modeFromEnv, providerFromEnv } from './aiMode.js';
+import { DEFAULT_GROQ_MODEL, groqClientFromEnv } from './groq.js';
 
 // Phase III: post-game AI review with tool calling.
 //
@@ -37,7 +38,7 @@ Rules:
 - Only state facts that come from the tool results. Do not guess about cells or moves the tools did not report.
 - Name cells exactly as "row R, column C".
 - If the player lost and a safe move existed, name that cell and explain the solver's reasoning simply. If no safe move existed, tell them the loss came down to a guess.
-- If the player won, congratulate them and mention their time and hints used.
+- If the player won, congratulate them and mention their time and hints used. The tools can't tell whether the player guessed or how they placed flags, so don't comment on either.
 - Three to five short sentences, plain text, no lists or markdown, under 900 characters.
 - Speak to the player as "you".`;
 
@@ -161,18 +162,106 @@ function clientFromEnv() {
   return new Anthropic({ timeout: TIMEOUT_MS, maxRetries: 0 });
 }
 
-// `client` and `runTool` can be replaced in tests; client: null always uses the template.
-// AI_MODE works as it does for hints: live uses Claude when a key is set, mock
-// uses the scripted stand-in above, off always uses the template.
+// The same two tools in Groq's (OpenAI-style) format.
+const GROQ_TOOLS = TOOL_DEFINITIONS.map(({ name, description, input_schema: parameters }) => ({
+  type: 'function',
+  function: { name, description, parameters },
+}));
+
+// Runs one tool call from the model. Unknown names get an error result, never a crash.
+async function runToolCall(name, tool, toolsUsed) {
+  if (!Object.hasOwn(TOOL_PATHS, name)) return { content: `Unknown tool: ${name}`, isError: true };
+  if (!toolsUsed.includes(name)) toolsUsed.push(name);
+  return { content: JSON.stringify(await tool(name)), isError: false };
+}
+
+// Claude's tool loop (also used by the mock, which has the same shape).
+// Returns { text } when the model finishes, or { failure } to use the template.
+async function claudeLoop({ client, model, tool, toolsUsed }) {
+  const messages = [{ role: 'user', content: 'My game just ended. Please review it.' }];
+  for (let turn = 0; turn < MAX_TURNS; turn++) {
+    const response = await client.messages.create({
+      model,
+      max_tokens: MAX_TOKENS,
+      output_config: { effort: 'low' },
+      system: SYSTEM_PROMPT,
+      tools: TOOL_DEFINITIONS,
+      messages,
+    });
+
+    if (response.stop_reason === 'end_turn') {
+      return { text: response.content.filter((b) => b.type === 'text').map((b) => b.text).join(' ') };
+    }
+    if (response.stop_reason !== 'tool_use') return { failure: `stopped with "${response.stop_reason}"` };
+
+    // Send back the whole assistant turn (thinking blocks included), then
+    // one user message with a result for every tool call.
+    messages.push({ role: 'assistant', content: response.content });
+    const results = await Promise.all(response.content
+      .filter((block) => block.type === 'tool_use')
+      .map(async (block) => {
+        const { content, isError } = await runToolCall(block.name, tool, toolsUsed);
+        return { type: 'tool_result', tool_use_id: block.id, content, ...(isError && { is_error: true }) };
+      }));
+    messages.push({ role: 'user', content: results });
+  }
+  return { failure: `did not finish within ${MAX_TURNS} turns` };
+}
+
+// Groq's tool loop: OpenAI-style tool_calls, answered with role "tool" messages.
+async function groqLoop({ client, model, tool, toolsUsed }) {
+  const messages = [
+    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'user', content: 'My game just ended. Please review it.' },
+  ];
+  for (let turn = 0; turn < MAX_TURNS; turn++) {
+    const response = await client.chat({
+      model,
+      max_completion_tokens: MAX_TOKENS,
+      ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
+      tools: GROQ_TOOLS,
+      messages,
+    });
+    const choice = response.choices?.[0];
+    const calls = choice?.message?.tool_calls ?? [];
+
+    if (choice?.finish_reason === 'stop' && calls.length === 0) return { text: choice.message.content ?? '' };
+    if (choice?.finish_reason !== 'tool_calls' || calls.length === 0) {
+      return { failure: `stopped with "${choice?.finish_reason}"` };
+    }
+
+    // Send back the assistant turn with its tool calls, then one "tool" message per call.
+    messages.push({ role: 'assistant', content: choice.message.content ?? '', tool_calls: calls });
+    for (const call of calls) {
+      const { content } = await runToolCall(call.function?.name, tool, toolsUsed);
+      messages.push({ role: 'tool', tool_call_id: call.id, name: call.function?.name, content });
+    }
+  }
+  return { failure: `did not finish within ${MAX_TURNS} turns` };
+}
+
+// `client`, `runTool`, `mode` and `provider` can be replaced in tests; client: null always uses the template.
+// AI_MODE works as it does for hints: live uses AI_PROVIDER (Claude or Groq) when
+// its key is set, mock uses the scripted stand-in above, off always uses the template.
 export function createGameReviewer({
   mode = modeFromEnv(),
-  client = { live: clientFromEnv, mock: createMockClaude, off: () => null }[mode](),
+  provider = providerFromEnv(),
+  client = {
+    live: provider === 'groq' ? () => groqClientFromEnv(TIMEOUT_MS) : clientFromEnv,
+    mock: createMockClaude,
+    off: () => null,
+  }[mode](),
   runTool = createGameServiceTools(),
-  model = process.env.REVIEW_MODEL || DEFAULT_MODEL,
+  model = provider === 'groq' ? process.env.GROQ_MODEL || DEFAULT_GROQ_MODEL : process.env.REVIEW_MODEL || DEFAULT_MODEL,
   logger = console,
 } = {}) {
+  // The mock speaks Claude's format, whatever the provider.
+  const useGroq = mode === 'live' && provider === 'groq';
+  const loop = useGroq ? groqLoop : claudeLoop;
+  const label = useGroq ? 'Review LLM (Groq)' : 'Review LLM';
+
   return async function reviewGame(gameId) {
-    // Each tool is fetched at most once per review, however often Claude asks.
+    // Each tool is fetched at most once per review, however often the model asks.
     const results = new Map();
     const tool = (name) => {
       if (!results.has(name)) results.set(name, runTool(name, gameId));
@@ -186,62 +275,31 @@ export function createGameReviewer({
     if (!client || mode === 'off') return fallback();
 
     const toolsUsed = [];
-    const messages = [{ role: 'user', content: 'My game just ended. Please review it.' }];
-
+    let outcome;
     try {
-      for (let turn = 0; turn < MAX_TURNS; turn++) {
-        const response = await client.messages.create({
-          model,
-          max_tokens: MAX_TOKENS,
-          output_config: { effort: 'low' },
-          system: SYSTEM_PROMPT,
-          tools: TOOL_DEFINITIONS,
-          messages,
-        });
-
-        if (response.stop_reason === 'end_turn') {
-          const text = response.content
-            .filter((block) => block.type === 'text')
-            .map((block) => block.text)
-            .join(' ')
-            .trim();
-          // A review written without looking at the game would be made up.
-          if (!toolsUsed.includes('get_game_state')) {
-            logger.warn('Review LLM answered without checking the game; using the template.');
-            return fallback();
-          }
-          if (!text || text.length > MAX_LENGTH) {
-            logger.warn('Review LLM reply was empty or too long; using the template.');
-            return fallback();
-          }
-          return { review: text, source: mode === 'mock' ? 'mock' : 'ai', toolsUsed };
-        }
-
-        if (response.stop_reason !== 'tool_use') {
-          logger.warn(`Review LLM stopped with "${response.stop_reason}"; using the template.`);
-          return fallback();
-        }
-
-        // Send back the whole assistant turn (thinking blocks included), then
-        // one user message with a result for every tool call.
-        messages.push({ role: 'assistant', content: response.content });
-        const toolResults = await Promise.all(response.content
-          .filter((block) => block.type === 'tool_use')
-          .map(async (block) => {
-            if (!Object.hasOwn(TOOL_PATHS, block.name)) {
-              return { type: 'tool_result', tool_use_id: block.id, content: `Unknown tool: ${block.name}`, is_error: true };
-            }
-            if (!toolsUsed.includes(block.name)) toolsUsed.push(block.name);
-            return { type: 'tool_result', tool_use_id: block.id, content: JSON.stringify(await tool(block.name)) };
-          }));
-        messages.push({ role: 'user', content: toolResults });
-      }
-
-      logger.warn(`Review LLM did not finish within ${MAX_TURNS} turns; using the template.`);
-      return fallback();
+      outcome = await loop({ client, model, tool, toolsUsed });
     } catch (err) {
-      logger.warn(`Review LLM call failed (${err.status ?? err.name}); using the template.`);
+      // Game service errors from a tool call still reach the player.
+      if (err instanceof HttpError) throw err;
+      logger.warn(`${label} call failed (${err.status ?? err.name}); using the template.`);
       return fallback();
     }
+
+    if (outcome.failure) {
+      logger.warn(`${label} ${outcome.failure}; using the template.`);
+      return fallback();
+    }
+    const text = outcome.text.trim();
+    // A review written without looking at the game would be made up.
+    if (!toolsUsed.includes('get_game_state')) {
+      logger.warn(`${label} answered without checking the game; using the template.`);
+      return fallback();
+    }
+    if (!text || text.length > MAX_LENGTH) {
+      logger.warn(`${label} reply was empty or too long; using the template.`);
+      return fallback();
+    }
+    if (mode === 'mock') return { review: text, source: 'mock', toolsUsed };
+    return { review: text, source: 'ai', aiProvider: provider, toolsUsed };
   };
 }
