@@ -5,6 +5,13 @@ import './GameReview.css';
 // Friendly names for the tools the AI called (see services/ai/lib/gameReview.js).
 const TOOL_NAMES = { get_game_state: 'your board', get_hint_proof: "the solver's proof" };
 
+// Matches the hint panel: AI, mock (scripted stand-in, no API call) or template.
+const SOURCE_LABELS = {
+  ai: (checked) => `✨ Written by AI after checking ${checked}`,
+  mock: (checked) => `🧪 AI mock mode: checked ${checked} (no API call)`,
+  template: () => 'Standard review',
+};
+
 // Shown under the board once a game ends. Remount it with key={gameId} so a
 // new game starts with a fresh button.
 export default function GameReview({ gameId }) {
@@ -39,7 +46,7 @@ export default function GameReview({ gameId }) {
           <h3>Game review</h3>
           <p>{review.review}</p>
           <span className={`review-source review-source--${review.source}`}>
-            {review.source === 'ai' ? `✨ Written by AI after checking ${checked}` : 'Standard review'}
+            {SOURCE_LABELS[review.source]?.(checked) ?? SOURCE_LABELS.template()}
           </span>
         </>
       )}

@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { HttpError } from './httpError.js';
+import { modeFromEnv } from './aiMode.js';
 
 // Phase III: post-game AI review with tool calling.
 //
@@ -98,14 +99,74 @@ export function templateReview(state, proof) {
   return { review, source: 'template', toolsUsed: [] };
 }
 
+// AI_MODE=mock: a scripted stand-in for Claude with the same messages.create()
+// shape. It goes through the real tool-calling loop below, so its tools are
+// real HTTP calls to the game service; only the writing is scripted. Like
+// Claude, it reads the game first, asks for the proof only after a loss, and
+// writes the review from the tool results it got back.
+export function createMockClaude() {
+  const toolUse = (name) => ({
+    stop_reason: 'tool_use',
+    content: [{ type: 'tool_use', id: `mock_${name}`, name, input: {} }],
+  });
+
+  // Every tool result the loop has sent back so far, by tool name.
+  function toolResults(messages) {
+    const ids = {};
+    for (const m of messages) {
+      if (m.role === 'assistant') for (const b of m.content) if (b.type === 'tool_use') ids[b.id] = b.name;
+    }
+    const results = {};
+    for (const m of messages) {
+      if (m.role === 'user' && Array.isArray(m.content)) {
+        for (const r of m.content) if (r.type === 'tool_result' && !r.is_error) results[ids[r.tool_use_id]] = JSON.parse(r.content);
+      }
+    }
+    return results;
+  }
+
+  function writeReview(state, proof) {
+    const hints = state.hintsUsed === 0 ? 'no hints' : `${state.hintsUsed} hint${state.hintsUsed === 1 ? '' : 's'}`;
+    if (state.result === 'won') {
+      return `Well played! You cleared the ${state.difficulty} board in ${state.elapsedSeconds}s using ${hints}. ` +
+        (state.hintsUsed === 0
+          ? 'Doing it without any hints means you are already reading the numbers well. Try the next difficulty up.'
+          : 'Next game, try finding one of those safe squares yourself before pressing Get Hint.');
+    }
+    if (proof?.safeMoveExisted) {
+      return `You hit the mine at ${state.explodedCell} after ${state.elapsedSeconds}s, but that click wasn't forced. ` +
+        `The solver could prove ${proof.safeCell} was safe: ${proof.explanation} ` +
+        'Before guessing, look for a number that already touches all of its mines.';
+    }
+    return `You hit the mine at ${state.explodedCell} after ${state.elapsedSeconds}s. ` +
+      'The solver checked the board just before that click and no square could be proved safe, so it came down ' +
+      'to a guess. That loss was bad luck, not a mistake.';
+  }
+
+  return {
+    messages: {
+      async create({ messages }) {
+        const results = toolResults(messages);
+        if (!results.get_game_state) return toolUse('get_game_state');
+        const state = results.get_game_state;
+        if (state.result === 'lost' && !results.get_hint_proof) return toolUse('get_hint_proof');
+        return { stop_reason: 'end_turn', content: [{ type: 'text', text: writeReview(state, results.get_hint_proof) }] };
+      },
+    },
+  };
+}
+
 function clientFromEnv() {
   if (!process.env.ANTHROPIC_API_KEY) return null;
   return new Anthropic({ timeout: TIMEOUT_MS, maxRetries: 0 });
 }
 
 // `client` and `runTool` can be replaced in tests; client: null always uses the template.
+// AI_MODE works as it does for hints: live uses Claude when a key is set, mock
+// uses the scripted stand-in above, off always uses the template.
 export function createGameReviewer({
-  client = clientFromEnv(),
+  mode = modeFromEnv(),
+  client = { live: clientFromEnv, mock: createMockClaude, off: () => null }[mode](),
   runTool = createGameServiceTools(),
   model = process.env.REVIEW_MODEL || DEFAULT_MODEL,
   logger = console,
@@ -122,7 +183,7 @@ export function createGameReviewer({
     // Checked before any LLM call: errors here (no such game, game not over,
     // game service down) go back to the player instead of becoming a review.
     await tool('get_game_state');
-    if (!client) return fallback();
+    if (!client || mode === 'off') return fallback();
 
     const toolsUsed = [];
     const messages = [{ role: 'user', content: 'My game just ended. Please review it.' }];
@@ -153,7 +214,7 @@ export function createGameReviewer({
             logger.warn('Review LLM reply was empty or too long; using the template.');
             return fallback();
           }
-          return { review: text, source: 'ai', toolsUsed };
+          return { review: text, source: mode === 'mock' ? 'mock' : 'ai', toolsUsed };
         }
 
         if (response.stop_reason !== 'tool_use') {

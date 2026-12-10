@@ -95,7 +95,7 @@ Nothing needs configuring to play. Each service has its own `.env.example`; copy
 | Service | Variable | Default | Purpose |
 | --- | --- | --- | --- |
 | ai | `ANTHROPIC_API_KEY` | *(none)* | Turns on Claude for hints and reviews. Without it, both use template text |
-| ai | `AI_MODE` | `live` | `live` uses Claude when a key is set, `mock` builds the AI-style hint without an API call, `off` always uses the template |
+| ai | `AI_MODE` | `live` | For hints and reviews: `live` uses Claude when a key is set, `mock` uses a scripted stand-in with no API call or key, `off` always uses the template |
 | ai | `HINT_MODEL` / `REVIEW_MODEL` | `claude-haiku-5-5` | Claude models |
 | integration | `DISCORD_WEBHOOK_URL` | *(none)* | Discord webhook for new records. Without it, records are only logged |
 | game | `HINTS_PER_GAME` | `3` | Hints allowed per game |
@@ -129,7 +129,8 @@ Player names can't ping anyone (`allowed_mentions` is empty), and only real Disc
    **AI mock mode**. Otherwise it shows the solver's text, labelled **Standard explanation**.
 5. Hit a mine to lose (all mines are shown, wrong flags are marked ❌). Clear every safe cell to win.
    A named win is saved and highlighted on the **Leaderboard**. A new #1 time is posted to Discord.
-6. After the game ends, press **🧠 Review my game** for the AI review.
+6. After the game ends, press **🧠 Review my game** for the AI review. It is labelled **Written by AI** with a key,
+   **AI mock mode** with `AI_MODE=mock`, or **Standard review** otherwise.
 7. Stop a service (for example the AI service) and keep playing: the game falls back as described above.
 
 ### Automated tests
@@ -138,16 +139,16 @@ Player names can't ping anyone (`allowed_mentions` is empty), and only real Disc
 npm test
 ```
 
-There are 62 tests, run per service:
+There are 66 tests, run per service:
 
 - **gateway (4):** each public route reaches the right service with its body, `/internal` is never forwarded,
   the health check reports a down service, and a down service gives a 502 in the usual error format.
 - **game (28):** the solver plays 300 random games following hints and never points at a mine; game rules; the
   public API end to end; the review data; the clients for the save, AI and integration services (including
   when they are down); and 8 parallel hint requests against a slow store never pass the 3-hint limit.
-- **ai (22):** the hint explainer with a fake Claude client (schema, safety check, fallbacks, mock mode, 300
+- **ai (26):** the hint explainer with a fake Claude client (schema, safety check, fallbacks, mock mode, 300
   random games), and the review: tool calls fetch from the game service, its 404/409 errors pass through,
-  and every AI failure falls back to the template.
+  every AI failure falls back to the template, and mock mode runs the real tool loop end to end.
 - **integration (5):** the message text, webhook URL check, mentions turned off, and Discord failures.
 - **save (3):** games and scores read and written over HTTP.
 
@@ -187,7 +188,7 @@ Interactive docs (Swagger UI): **http://localhost:3000/api-docs**.
 | POST | `/api/games/:gameId/reveal` | game | Reveal `{ "row", "col" }`; records a score on a named win |
 | POST | `/api/games/:gameId/flag` | game | Toggle a flag `{ "row", "col" }` |
 | POST | `/api/games/:gameId/hint` | game (+ ai) | Solver-backed hint. AI and mock hints add `steps` and `tip` (`explanationSource`: `ai`, `mock` or `template`) |
-| POST | `/api/games/:gameId/review` | ai | Post-game review (`source`: `ai` or `template`, `toolsUsed`) |
+| POST | `/api/games/:gameId/review` | ai | Post-game review (`source`: `ai`, `mock` or `template`, `toolsUsed`) |
 | GET | `/api/leaderboard?difficulty=&limit=` | game | Top times for one difficulty |
 | GET | `/api/notifications` | integration | Latest Discord announcements |
 
@@ -238,6 +239,11 @@ call, and requests for the same game are handled one at a time, so parallel requ
 Each tool is an HTTP call to the game service (`GET /internal/games/:id/state` and `/proof`), which only answers
 once the game is over, so a review can't be used to cheat. Without a key, or if Claude fails, a template review
 built from the same tool data is returned. AI reviews are kept in memory so asking again is free.
+
+`AI_MODE=mock` swaps Claude for a scripted stand-in with the same `messages.create()` shape. It goes through the
+real tool-calling loop, so both tools are still real HTTP calls to the game service: it reads the game, asks for
+the proof only after a loss, and writes the review from the results. Only the writing is scripted, and no API
+key is needed. This is how we demo the review without paying for API usage.
 
 ## Data storage
 

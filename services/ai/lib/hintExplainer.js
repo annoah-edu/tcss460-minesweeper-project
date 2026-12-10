@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { AI_MODES, modeFromEnv } from './aiMode.js';
 
 // Phase III: the LLM rewords the solver's explanation for a safe-cell hint.
 //
@@ -23,7 +24,7 @@ const MAX_LENGTH = 600;
 // Long proofs list one step per deduced mine, so allow plenty.
 const MAX_STEPS = 12;
 const MAX_FIELD_LENGTH = { explanation: 300, step: 300, tip: 250 };
-export const AI_MODES = ['live', 'mock', 'off'];
+export { AI_MODES };
 
 const SYSTEM_PROMPT = `You are a friendly Minesweeper coach inside a game called MineMentor.
 A rule-based solver has already proved that one hidden cell is safe. Explain its proof so a beginner can follow it and learn the pattern.
@@ -174,13 +175,6 @@ export function validateStructured(output, hint) {
 function clientFromEnv() {
   if (!process.env.ANTHROPIC_API_KEY) return null;
   return new Anthropic({ timeout: TIMEOUT_MS, maxRetries: 0 });
-}
-
-function modeFromEnv() {
-  const mode = (process.env.AI_MODE || 'live').trim().toLowerCase();
-  if (AI_MODES.includes(mode)) return mode;
-  console.warn(`Unknown AI_MODE "${process.env.AI_MODE}"; using "live". Choose one of: ${AI_MODES.join(', ')}.`);
-  return 'live';
 }
 
 async function askClaude(client, model, hint, logger) {
