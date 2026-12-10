@@ -26,7 +26,11 @@ export function getGameState(game) {
     mines: game.mines,
     elapsedSeconds: elapsedSeconds(game),
     hintsUsed: game.hintsUsed,
-    flagsPlaced: flagsPlaced(game),
+    // Winning flags every mine automatically (see board.js), so after a win the
+    // flags say nothing about how the player played. Leave them out.
+    ...(game.status === 'won'
+      ? { note: 'Winning flags every mine automatically, so the F cells on this board are not flags the player placed.' }
+      : { flagsPlaced: flagsPlaced(game) }),
     explodedCell: game.explodedIndex === null ? null : cellLabel(toCell(game, game.explodedIndex)),
     safeCellsLeftUnrevealed: game.rows * game.cols - game.mines - game.revealedCount,
     board: { legend: BOARD_LEGEND, rows },

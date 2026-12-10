@@ -4,6 +4,8 @@ const TITLES = {
   none: 'No guaranteed safe move',
 };
 
+const PROVIDER_NAMES = { claude: 'Claude', groq: 'Groq' };
+
 const SOURCE_LABELS = {
   ai: '✨ Explained by AI, checked against the solver',
   mock: '🧪 AI mock mode (no API call)',
@@ -46,7 +48,9 @@ export default function HintPanel({ game, hint, onGetHint, busy }) {
             )}
             {hint.type === 'safe' && (
               <span className={`hint-source hint-source--${hint.explanationSource}`}>
-                {SOURCE_LABELS[hint.explanationSource] ?? SOURCE_LABELS.template}
+                {hint.explanationSource === 'ai' && PROVIDER_NAMES[hint.aiProvider]
+                  ? `✨ Explained by AI (${PROVIDER_NAMES[hint.aiProvider]}), checked against the solver`
+                  : SOURCE_LABELS[hint.explanationSource] ?? SOURCE_LABELS.template}
               </span>
             )}
           </>

@@ -6,8 +6,10 @@ import './GameReview.css';
 const TOOL_NAMES = { get_game_state: 'your board', get_hint_proof: "the solver's proof" };
 
 // Matches the hint panel: AI, mock (scripted stand-in, no API call) or template.
+const PROVIDER_NAMES = { claude: 'Claude', groq: 'Groq' };
+
 const SOURCE_LABELS = {
-  ai: (checked) => `✨ Written by AI after checking ${checked}`,
+  ai: (checked, provider) => `✨ Written by AI${provider ? ` (${provider})` : ''} after checking ${checked}`,
   mock: (checked) => `🧪 AI mock mode: checked ${checked} (no API call)`,
   template: () => 'Standard review',
 };
@@ -46,7 +48,7 @@ export default function GameReview({ gameId }) {
           <h3>Game review</h3>
           <p>{review.review}</p>
           <span className={`review-source review-source--${review.source}`}>
-            {SOURCE_LABELS[review.source]?.(checked) ?? SOURCE_LABELS.template()}
+            {SOURCE_LABELS[review.source]?.(checked, PROVIDER_NAMES[review.aiProvider]) ?? SOURCE_LABELS.template()}
           </span>
         </>
       )}

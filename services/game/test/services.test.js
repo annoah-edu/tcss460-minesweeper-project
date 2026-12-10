@@ -47,6 +47,16 @@ test('get_game_state describes the finished board', () => {
   assert.match(state.board.rows[0], /^row 1: X#\*/);
 });
 
+test('after a win, get_game_state does not report the automatic flags as player flags', () => {
+  const game = createGame('beginner', { mineIndices: [0, 1] });
+  reveal(game, 8, 8); // clears the whole board
+  const state = getGameState(game);
+  assert.equal(state.result, 'won');
+  assert.equal(state.flagsPlaced, undefined);
+  assert.match(state.note, /flags every mine automatically/);
+  assert.equal(getGameState(lostWithSafeMove().game).flagsPlaced, 0);
+});
+
 test('get_hint_proof finds the safe move the player missed before losing', () => {
   const { game, snapshot } = lostWithSafeMove();
   const expected = getHint(snapshot);
@@ -97,14 +107,15 @@ test('internal review routes only answer for finished games', async () => {
 
 test('the hint explainer uses the AI service wording but keeps the solver cell', async () => {
   const ai = express().use(express.json()).post('/internal/explain-hint', (req, res) => {
-    res.json({ hint: { ...req.body.hint, row: 0, col: 0, explanation: 'Reworded.', steps: ['A.'], tip: 'T.', explanationSource: 'mock' } });
+    res.json({ hint: { ...req.body.hint, row: 0, col: 0, explanation: 'Reworded.', steps: ['A.'], tip: 'T.', explanationSource: 'ai', aiProvider: 'groq' } });
   });
   const { server, url } = await listen(ai);
   try {
     const hint = safeHint();
     const result = await createAiHintExplainer({ baseUrl: url, logger: silent })(hint);
     assert.equal(result.explanation, 'Reworded.');
-    assert.equal(result.explanationSource, 'mock');
+    assert.equal(result.explanationSource, 'ai');
+    assert.equal(result.aiProvider, 'groq');
     assert.equal(result.row, hint.row);
     assert.equal(result.col, hint.col);
   } finally {
