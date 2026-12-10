@@ -202,7 +202,9 @@ review:
       Claude reviews the game with tool calling: its `get_game_state` and
       `get_hint_proof` tools fetch the facts from the game service. Without an
       API key, or if the AI fails, a template review built from the same facts is
-      returned (`source: template`). AI reviews are saved, so asking again is free.
+      returned (`source: template`). With `AI_MODE=mock`, a scripted stand-in for
+      Claude runs the same tool calls without an API key (`source: mock`).
+      AI reviews are saved, so asking again is free.
       Only available once the game is won or lost. No request body is needed.
     operationId: reviewGame
     responses:
@@ -215,7 +217,7 @@ review:
               required: [review, source, toolsUsed]
               properties:
                 review: { type: string }
-                source: { type: string, enum: [ai, template] }
+                source: { type: string, enum: [ai, mock, template] }
                 toolsUsed:
                   type: array
                   items: { type: string, enum: [get_game_state, get_hint_proof] }
