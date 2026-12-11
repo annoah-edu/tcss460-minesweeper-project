@@ -1,6 +1,6 @@
 # MineMentor: TCSS 460 Group Project
 
-**The Flaggers (Group 4):** Noah (team leader), Waleid, Harman
+**The Flaggers (Group 4):** Noah, Waleid, Harman(team leader)
 
 MineMentor is a Minesweeper web app that teaches as you play. The **server owns the board**:
 mine positions never reach the browser, and the server decides wins and losses and times every game.
