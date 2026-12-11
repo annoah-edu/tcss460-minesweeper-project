@@ -17,6 +17,9 @@ leaderboard. The design documentation (Parts A–D) is in [`docs/phase2_report.p
 **Phase III Sprint 3 status:** split the backend into five services behind an API gateway, added the Discord
 integration, and cut user accounts and My Stats so the required items came first.
 
+**Final Sprint Status Report:** fully working gameplay along with split backend services, adding discord webhook, AI integration. [Final Sprint Review.pdf](https://github.com/user-attachments/files/36246996/Final.Sprint.Review.pdf)
+
+
 ## Architecture
 
 ```
